@@ -6,10 +6,10 @@
 const { classify, extractIsbn, stripNumbering, norm, folderDepartmentId, isFolderDepartmentId, folderDisplayName, isLeftoverFolder } = require('./classify');
 const { DEFAULT_DEPARTMENT, departmentById, departmentOrder, legacyDepartmentId } = require('./taxonomy');
 const { normalizeLanguage } = require('./language');
-const { isFinished } = require('./reading-log');
+const { isFinished, setReadMark } = require('./reading-log');
 
-const BOOK_EXT = new Set(['.pdf', '.epub', '.mobi', '.azw', '.azw3', '.azw4', '.prc', '.kf8', '.fb2', '.fbz', '.cbz', '.txt', '.md', '.markdown', '.html', '.htm', '.xhtml', '.docx', '.rtf']);
-const FORMAT_OF = (ext) => ({ '.markdown': 'md', '.htm': 'html', '.xhtml': 'html', '.azw': 'mobi', '.azw4': 'azw3', '.prc': 'mobi', '.kf8': 'azw3' }[ext] || ext.slice(1));
+const BOOK_EXT = new Set(['.pdf', '.epub', '.mobi', '.azw', '.azw3', '.azw4', '.prc', '.kf8', '.fb2', '.fbz', '.cbz', '.djvu', '.djv', '.txt', '.md', '.markdown', '.html', '.htm', '.xhtml', '.docx', '.rtf']);
+const FORMAT_OF = (ext) => ({ '.markdown': 'md', '.htm': 'html', '.xhtml': 'html', '.azw': 'mobi', '.azw4': 'azw3', '.prc': 'mobi', '.kf8': 'azw3', '.djv': 'djvu' }[ext] || ext.slice(1));
 
 const MAX_DEPTH = 8;                          // folder depth: scanner and watcher share it
 const IGNORE_DIRS = new Set(['node_modules', '$RECYCLE.BIN', 'System Volume Information']);
@@ -22,7 +22,7 @@ const PUBLIC_FIELDS = ['id', 'path', 'relPath', 'folder', 'folderMode', 'format'
 PUBLIC_FIELDS.push('series', 'seriesIndex', 'metaWeb');
 // calibre libraries and formats read through calibre (calibre.js, calibre-tools.js): the other formats of the book, the format a
 // converted file really has, the calibre number, and whether a shelf holds the volumes of one series in their order
-PUBLIC_FIELDS.push('altFormats', 'sourceFormat', 'calibreId', 'shelfKind');
+PUBLIC_FIELDS.push('altFormats', 'sourceFormat', 'calibreId', 'shelfKind', 'rating');
 /** Fields of the shelves (0.7): read by hand or not, the series, when the file arrived (reading-log.js, shelf-order.js). */
 const SHELF_FIELDS = ['finishedAt', 'readMark', 'series', 'seriesIndex', 'born'];
 /** What a book that moved (same content, another path) takes over from its old record (library.js inheritFromMissing). */
@@ -34,8 +34,11 @@ const UPDATE_FIELDS = ['lastLocation', 'progress', 'lastRead', 'bookmarks', 'ann
 const baseName = (p) => { const s = String(p || ''); const i = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\')); return i >= 0 ? s.slice(i + 1) : s; };
 const extName = (p) => { const b = baseName(p); const i = b.lastIndexOf('.'); return i > 0 ? b.slice(i).toLowerCase() : ''; };
 
+// one collator each: localeCompare with options makes a new one for every comparison (thousands of titles to sort)
+const FOLDER_ORDER = new Intl.Collator('de', { numeric: true, sensitivity: 'base' });
+const TITLE_ORDER = new Intl.Collator('de', { numeric: true });
 /** Natural order of folder names ("2 …" before "10 …"); folders that say "not sorted yet" go last. */
-const byFolderName = (a, b) => (isLeftoverFolder(a) - isLeftoverFolder(b)) || String(a).localeCompare(String(b), 'de', { numeric: true, sensitivity: 'base' });
+const byFolderName = (a, b) => (isLeftoverFolder(a) - isLeftoverFolder(b)) || FOLDER_ORDER.compare(String(a), String(b));
 
 // ---------------------------------------------------------------- files and names --
 /**
@@ -238,7 +241,7 @@ function computeDepartments(books, titleOf = () => '') {
     shelves: [...d.shelves.values()]
       // the books lying directly in the folder first, then the sub folders in their own order
       .sort((a, b) => (b.neutral ? 1 : 0) - (a.neutral ? 1 : 0) || byFolderName(a.key || a.name, b.key || b.name))
-      .map((s) => ({ ...s, bookIds: s.bookIds.sort((x, y) => title(x).localeCompare(title(y), 'de', { numeric: true })) })),
+      .map((s) => ({ ...s, bookIds: s.bookIds.sort((x, y) => TITLE_ORDER.compare(title(x), title(y))) })),
   }));
   deps.sort((a, b) => {
     if (a.kind !== b.kind) return a.kind === 'folder' ? -1 : 1;
@@ -334,7 +337,42 @@ function searchBooks(books, query, { limit = 100, publicBook: pub = (b) => b } =
   return scored.slice(0, limit).map(([, b]) => pub(b));
 }
 
+/** calibre's metadata (b.calibre.meta) into the record: it wins over what the file says about itself. */
+function applyCalibreMeta(b) {
+  const m = b.calibre?.meta;
+  if (!m) return;
+  const unknown = /^(unknown|unbekannt)$/i;
+  if (clean(m.title)) b.title = clean(m.title);
+  if (clean(m.author) && !unknown.test(clean(m.author))) b.author = clean(m.author);
+  const lang = normalizeLanguage(m.language);
+  if (lang) b.language = lang;
+  if (m.series) { b.series = clean(m.series, 200); b.seriesIndex = m.seriesIndex != null ? m.seriesIndex : null; }
+  if (clean(m.publisher)) b.publisher = clean(m.publisher);
+  if (m.year) b.year = m.year;
+  const isbn = normalizeIsbn(m.isbn);
+  if (isbn) b.isbn = isbn;
+}
+/**
+ * "Gelesen" from a column of calibre. Only a change counts: what the reader marks here stays, until calibre says
+ * something new. The first time a book that calibre calls unread is left as it is.
+ */
+function applyCalibreRead(b, { read, at }) {
+  const before = b.calibre.read;
+  b.calibre.read = read;
+  if (before === read || (before === undefined && !read)) return;
+  if (read && isFinished(b)) return;
+  setReadMark(b, read, at || Date.now());
+}
+/** The place of a book of a calibre library (calibre.js shelvesFor). */
+function applyCalibrePlace(b, p) {
+  b.departmentId = p.departmentId; b.department = p.department; b.departmentEn = p.departmentEn; b.departmentKey = p.departmentKey;
+  b.shelf = p.shelf; b.shelfKey = p.shelf;
+  if (p.shelfKind) b.shelfKind = p.shelfKind; else delete b.shelfKind;
+  b.departmentSource = 'calibre';
+}
+
 module.exports = {
+  applyCalibreMeta, applyCalibrePlace, applyCalibreRead,
   BOOK_EXT, FORMAT_OF, MAX_DEPTH, IGNORE_DIRS, MIN_FILE_SIZE, TEXT_SAMPLE_MAX, PENDING_SHELF, PUBLIC_FIELDS, SHELF_FIELDS, INHERIT_FIELDS, UPDATE_FIELDS,
   baseName, extName, byFolderName, isNoteOrTemp, RESOURCE_DIR, skipDir, isBookFile, clean, normalizeIsbn, localDay, looksLikeAuthor, titleFromFilename, authorFromFilename,
   guessLanguage, colorFromString, isChessBook, setBookDepartment, setFolderDepartment, assignFromFolder, publicBook, computeDepartments, resolveDepartment, moveBook,

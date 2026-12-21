@@ -42,7 +42,10 @@ keyboard and mouse or with a game controller.
   with your own key), otherwise from the image search of Bing, Yandex and DuckDuckGo. "Load all covers now" fetches
   them all at once; the book info lets you choose another cover.
 - A "recently read" shelf, a return desk, reading statistics and a reading diary on the computers.
-- Formats: PDF, EPUB, MOBI/AZW/AZW3, FB2, CBZ, TXT, Markdown, HTML, DOCX, RTF. New files are noticed while the app
+- Browse (`U`) finds a book without typing, by its properties and first letters, also among 10,000 books.
+- Your own pictures and book covers on the walls (`N`): any size and angle, overlapping, in the order you choose.
+- Three art styles (classic, cartoon, realistic) and a quality that adapts to the computer.
+- Formats: PDF, EPUB, MOBI/AZW/AZW3, FB2, CBZ, DjVu, TXT, Markdown, HTML, DOCX, RTF. New files are noticed while the app
   runs; moved books keep their reading position.
 - calibre: a calibre library added as a books folder is read and never changed. Each book stands once (EPUB before
   AZW3, MOBI, PDF) with calibre's metadata and cover; the departments come from its tags, or by choice from authors,
@@ -54,7 +57,7 @@ keyboard and mouse or with a game controller.
 
 **Reading**
 - Full-screen reader with page colours (white, paper, sepia, night, also for PDF pages), fonts (EB Garamond, Literata,
-  Source Serif, Palatino, Atkinson Hyperlegible Next, Segoe UI), font size and page width, bookmarks, notes, search,
+  Source Serif, Palatino, Atkinson Hyperlegible Next, Segoe UI, and more than forty others behind "More fonts"), font size and page width, bookmarks, notes, search,
   a dictionary, translation and Wikipedia look-ups. The search in a PDF marks the hit on the page.
 - Highlights can be filtered by colour and copied as Markdown; `Ctrl+Enter` saves a note.
 - A text view for PDFs: the text of the pages set anew as flowing text in your font, with headings, lists, footnotes
@@ -180,6 +183,7 @@ under *Settings → Audiobooks*.
 | `Space` | jump, or stand up from a seat |
 | `G` / `M` / `V` / `I` | places / record player / Mediathek / reading browser |
 | `H` / `T` or `Ctrl`+`F` | audiobooks / full-text search |
+| `U` / `N` | browse for a book without typing / decorate the walls |
 | `Esc` / `F11` | menu / full screen |
 | `K` `J` `L`, `P` `O` `X` | film, podcast or audiobook: pause, back, forward; film on the screen, in the window (audiobook: the player), stop |
 | in a book | `←` `→` turn pages, `B` bookmark, `T` contents and notes, `F` search in the book, `Ctrl`+`F` search all books, `V` read aloud, `Shift`+`V` voice menu, `S` appearance, `Ctrl`+`+` / `Ctrl`+`−` / `Ctrl`+`0` font size, `X` text view of a PDF, `C` chessboard, `D` diagram onto the board |
@@ -234,6 +238,40 @@ browser's IndexedDB. Your books never leave your computer; the page only reads t
   this machine: `npx http-server dist/web -p 8099` and open `http://localhost:8099/`.
 * **Check**: `node build/web-shot.js web-pwa-check` checks the service worker and an offline reload. `npm run test:web` serves `dist/web` and drives it in the installed Microsoft Edge, headless and muted
   (`WEB_BOOKS=<test library>`, `WEB_INPUT=1` for the Firefox way through the file dialog, `SHOT_DIR`, `WEB_PROFILE`).
+
+## Self-hosted
+
+`server/` turns the browser version into a small home server: your books folder lies on the server, and every device
+that opens the page sees the same shelves and the same memory.
+
+```sh
+docker compose up -d --build        # books in ./books, then open http://<server>:8099
+```
+
+Without Docker (Node 22.13 or newer): `npm ci --ignore-scripts && npm run build:web`, then
+`COZY_BOOKS=/path/to/books COZY_HOST=0.0.0.0 npm run serve`. On Windows set the variables with `set` or `$env:` first.
+
+* **Books** are listed and read from the server, nothing has to be picked in the browser. They are only ever read. A
+  calibre library is recognised by itself: titles, series, tags, stars, covers and "read" come from its database.
+* **One memory**: reading positions, bookmarks, notes, statistics, "read" marks, the order of departments, the look of
+  the house, the pictures on the walls and the paintings are the same everywhere, usually within seconds. Two devices
+  that change the same book are merged, without a connection the page goes on and hands its changes in later. Graphics,
+  volumes and the type size stay with each device.
+* **Large libraries**: a book is read in once, by the first device that sees it. The others get metadata and cover from
+  the server, so a phone opens a library of thousands of books without reading it in.
+* **One reader per server**: the memory has no user accounts. For two readers start it twice with two data folders.
+
+| Variable | Meaning | Default |
+| --- | --- | --- |
+| `COZY_BOOKS` | folders, separated by `;`: `/books`, `Name=/books`, `Name=/books?auto` (sorted automatically), `?calibre=authors` (also `tags`, `series`, `publisher`, `language`, `rating`, `letter`, `#column`), `?read=#column` | `/books` in Docker |
+| `COZY_PASSWORD`, `COZY_PASSWORD_FILE` | the password of the page; without one everybody who reaches the address can read the books | none |
+| `COZY_DATA` | where the memory is kept (back this folder up) | `/data` in Docker, else `cozy-data` |
+| `COZY_HOST`, `COZY_PORT` | address and port | `0.0.0.0` in Docker, else `127.0.0.1`; `8099` |
+
+For the internet put it behind a reverse proxy with HTTPS (Caddy, nginx, Traefik) and set a password. HTTPS is also what
+lets the browser install the page as an app and open it without a connection. The proxy should pass
+`X-Forwarded-Proto`; a path in front (`/library/`) works when the proxy strips it. Links inside the books folder are
+not followed. Word and RTF files need the desktop app. `npm run test:server` tests the server.
 
 ## Android app
 

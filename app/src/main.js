@@ -1,4 +1,5 @@
 // Cozy Shelves – application bootstrap: settings, world, HUD, panels and the glue between them.
+import { merge3 } from './web/sync-merge.js';
 import { api } from './core/api.js';
 import { bus } from './core/bus.js';
 import { i18n, t, tr } from './core/i18n.js';
@@ -6,6 +7,7 @@ import { h, $, clear, escapeHtml } from './core/dom.js';
 import { audio } from './audio/engine.js';
 import { initPanels, openPanel, closePanel, closeAllPanels, currentPanel, dispatchPanelKey, trapTab, isPanelOpen, panelNav } from './ui/panels.js';
 import { World } from './world/world.js';
+import { applyRenderStyle, styleOf, STYLES, LOOK } from './world/styles.js';
 import { Hud } from './ui/hud.js';
 import { loadPaintings, instantPaintings } from './ui/paintings.js';
 import { CategoryWheel } from './ui/wheel.js';
@@ -13,6 +15,7 @@ import './ui/reader/tts-client.js';   // side effect: registers the bus handlers
 import { mediaPlayer } from './media/media-player.js';
 import { activeTransport } from './media/transport.js';
 import { initMediaSession } from './media/media-session.js';
+import { PosterBar } from './ui/poster-bar.js';
 import { MediaBar, mediaAction } from './ui/media-bar.js';
 import { FilmFullscreen } from './ui/film-fullscreen.js';
 import { HALL } from './world/layout.js';
@@ -30,6 +33,8 @@ import { startSearchActivity } from './ui/search/activity.js';
 import { has, touch, isWeb, UNAVAILABLE } from './core/platform.js';
 import { TouchInput } from './input/touch.js';
 import { TouchHud } from './ui/touch-hud.js';
+// the quality "Automatisch": the preset for this graphics chip, lowered while frames are slow (core/graphics-auto.js)
+import { effectiveSettings, startAuto, nextAuto } from './core/graphics-auto.js';
 // the textures of the rooms: kept from the last start, painted ahead by workers at a first one (world/texture-store.js)
 import { textureStore } from './world/texture-store.js';
 
@@ -70,6 +75,8 @@ const ctx = {
   openWheel: () => { if (!currentPanel()) wheel?.show(false); },
   recentCount: () => state.recent.length,
   theme: () => currentTheme(),
+  posters: () => world.posters,
+  lookAtPoster: (id) => lookAtPoster(id),
   setTheme: (t) => (THEMES.includes(t) ? api.settings.set({ ui: { theme: t } }) : null),
 };
 
@@ -97,6 +104,10 @@ async function main() {
 
   // world (its floor asks for the boards' texture at once: the pictures of the rooms first, texture-store.js)
   await textureStore.ready();
+  const styleGiven = STYLES.includes(qp.get('style'));
+  if (styleGiven) state.settings.graphics = { ...state.settings.graphics, style: qp.get('style') };
+  drawnStyle = styleGiven ? null : styleOf(state.settings);
+  applyRenderStyle(styleOf(state.settings));   // (before the first shader: world/styles.js)
   world = new World($('#world'), {
     // the quality 'mobile' draws without multisampling (the canvas keeps what it was made with until the next start)
     antialias: state.settings.graphics?.quality !== 'mobile',
@@ -125,6 +136,7 @@ async function main() {
   // the sounds of the world follow it (audio/soundscape.js): weather, hour, season, fire, clock, door, listener
   audio.attachWorld(world);
   hud = new Hud($('#hud'), ctx);
+  initPosters();
   mediaPlayer.bindContext(ctx);
   mediaBar = new MediaBar($('#hud'), ctx);
   initMediaSession();
@@ -169,7 +181,12 @@ async function main() {
   // a weather that changes by itself (or the real one outside): the rain's sound and the clock chip follow
   // the weather changed (changing or live weather): the HUD's weather icon; the sounds follow the world by themselves (audio/soundscape.js)
   world.sky.onChange(() => hud?.tick());
-  world.applySettings(state.settings);
+  if (state.settings.graphics?.quality === 'auto') {
+    const auto = startAuto(state.settings.graphics.auto, world.gpuName, navigator.hardwareConcurrency || 8);
+    if (auto !== state.settings.graphics.auto) { state.settings.graphics = { ...state.settings.graphics, auto }; api.settings.set({ graphics: { auto } }).catch(() => {}); }
+  }
+  world.applySettings(effectiveSettings(state.settings));
+  watchWindow();
 
   wheel = new CategoryWheel($('#hud'), ctx, {
     onPick: (name) => setDepartment(name),
@@ -185,9 +202,9 @@ async function main() {
   api.library.onUpdate((s) => onLibraryUpdate(s));
   api.library.onScan((sc) => hud.setScan(sc));
   api.library.onBook((b) => {
-    const i = state.library.books.findIndex((x) => x.id === b.id);
-    const old = i >= 0 ? state.library.books[i] : null;
-    if (i >= 0) state.library.books[i] = b; else state.library.books.push(b); if (world.booksById) world.booksById[b.id] = b;
+    const books = state.library.books, i = placeOfBook(books, b.id);
+    const old = i >= 0 ? books[i] : null;
+    if (i >= 0) books[i] = b; else books.push(b); if (world.booksById) world.booksById[b.id] = b;
     // a new cover (from the internet, or page 1 turned out to be none): the world, the card and the lists follow at once
     if (old && (old.coverVersion !== b.coverVersion || old.coverWeak !== b.coverWeak || old.coverSource !== b.coverSource)) coverChanged(b);
   });
@@ -217,6 +234,7 @@ async function main() {
   loading.classList.add('hidden');
   androidReady();
   watchPhoneFrames();
+  watchAutoQuality();
   // the pictures painted at this start go into the store once the start is over (idle time)
   setTimeout(() => textureStore.settle().catch(() => {}), 4000);
   window.__app.textures = textureStore;   // (the checks: info())
@@ -233,8 +251,7 @@ async function main() {
   watchGpu();
   watchErrors();
   // no books folder yet (the first start, or every folder removed): the welcome card asks for one (ui/welcome.js)
-  if (!(state.settings.folders || []).length) openPanel('welcome', {}, ctx);
-  else resumeAfterGpu();
+  if (!resumeAfterGpu() && !(state.settings.folders || []).length) openPanel('welcome', {}, ctx);
 }
 
 // ---- after the graphics process ended ----------------------------------------------------------------------------------
@@ -257,22 +274,39 @@ function restartAfterGpu() {
   let last = 0;
   try { last = +sessionStorage.getItem('lesesaal.gpuRestartAt') || 0; } catch {}
   if (Date.now() - last < 60000) { console.warn('[main] the graphics failed again within a minute: no new start'); return; }
+  try { sessionStorage.setItem('lesesaal.gpuRestartAt', String(Date.now())); } catch {}
+  restartWindow();
+}
+/** The window is built again with the player where they stand; `more` tells resumeAfterGpu why. */
+function restartWindow(more = {}) {
   const p = world.player;
-  try {
-    sessionStorage.setItem('lesesaal.gpuRestartAt', String(Date.now()));
-    sessionStorage.setItem('lesesaal.gpuRestart', JSON.stringify({ entered: !!state.entered, pose: [p.position.x, p.position.z, p.yaw, p.pitch, p.ground] }));
-  } catch {}
+  try { sessionStorage.setItem('lesesaal.gpuRestart', JSON.stringify({ entered: !!state.entered, pose: [p.position.x, p.position.z, p.yaw, p.pitch, p.ground], ...more })); } catch {}
   location.reload();
+}
+// Another look (settings.graphics.style) changes every shader and most textures (world/styles.js): the window is built
+// again, which takes as long as a start, and the settings open where the look was chosen.
+let drawnStyle = null, restarting = false;
+/** The veils in front of the world without their blur where the graphics chip has enough to do (styles/ui.css). */
+function plainGraphics(s) { document.documentElement.classList.toggle('plain-gfx', ['low', 'mobile'].includes(effectiveSettings(s).graphics?.quality)); }
+function followStyle(s) {
+  if (!drawnStyle || restarting || styleOf(s) === drawnStyle) return;
+  restarting = true;
+  $('#loading').textContent = tr({ de: 'Der Lesesaal wird neu gezeichnet …', en: 'Redrawing the library …' });
+  $('#loading').classList.remove('hidden'); $('#fade').classList.remove('hidden');
+  setTimeout(() => restartWindow({ style: true }), 900);
 }
 function resumeAfterGpu() {
   let saved = null;
   try { saved = JSON.parse(sessionStorage.getItem('lesesaal.gpuRestart') || 'null'); sessionStorage.removeItem('lesesaal.gpuRestart'); } catch {}
-  if (!saved?.entered) return;
+  if (!saved) return false;
+  if (!saved.entered) { if (saved.style) openPanel('settings', { section: 'graphics' }, ctx); return !!saved.style; }
   closeAllPanels();
   enterLibrary();
   const [x, z, yaw, pitch, ground] = saved.pose || [];
   if ([x, z, yaw].every(Number.isFinite)) world.player.setPose(x, z, yaw, Number.isFinite(pitch) ? pitch : 0, Number.isFinite(ground) ? ground : undefined);
+  if (saved.style) { openPanel('settings', { section: 'graphics' }, ctx); return true; }
   toast(tr({ de: 'Die Grafik war kurz unterbrochen. Die Welt ist neu aufgebaut.', en: 'The graphics were interrupted for a moment. The world has been rebuilt.' }));
+  return true;
 }
 
 // ---- errors on record -----------------------------------------------------------------------------------------------------
@@ -301,7 +335,8 @@ function syncPointer() {
   const open = !!currentPanel();
   // the world renders slowly behind a panel and not at all behind the full-screen reader and the world map, which
   // cover it and need every frame for themselves (world.js start)
-  world.setBackground(!open ? null : ['reader', 'worldmap'].includes(currentPanel().name) ? 'paused' : 'dim');
+  // (beside the card of a poster the room stays live: its changes show on the wall)
+  world.setBackground(!open || (currentPanel().name === 'posters' && currentPanel().params?.edit) ? null : ['reader', 'worldmap'].includes(currentPanel().name) ? 'paused' : 'dim');
   if (open && currentPanel().name === 'worldmap') stillBehind(currentPanel().el);
   world.player.enabled = !open;
   if (touchInput) touchInput.enabled = !open;
@@ -363,6 +398,38 @@ function watchPhoneFrames() {
   setTimeout(check, 10000);
 }
 
+/** The quality "Automatisch" (core/graphics-auto.js): looks at the frames every few seconds and goes down a step when
+ *  they are slow; a minute of easy frames counts as an easy session, after three of them the next start tries more. */
+function watchAutoQuality() {
+  let easy = 0, counted = false;
+  setInterval(() => {
+    const g = state.settings.graphics || {};
+    if (g.quality !== 'auto' || currentPanel() || document.hidden || !world.running || world.resting) { easy = 0; return; }
+    const st = world.frameStats();
+    if (!st || st.n < 60) return;
+    // (the first seconds after a build compile shaders and upload textures: they say nothing)
+    if (performance.now() - world.builtAt < 12000) { world.resetFrameStats(); return; }
+    const next = nextAuto(g.auto, st);
+    if (next) {
+      easy = 0;
+      console.log(`[main] slow frames (median ${Math.round(st.median)} ms, main thread ${Math.round(st.work)} ms): ${g.auto?.tier} ${g.auto?.scale} → ${next.tier} ${next.scale}`);
+      api.settings.set({ graphics: { auto: next } }).catch(() => {});
+      world.resetFrameStats();
+    } else if (!counted && ++easy >= 12) { counted = true; api.settings.set({ graphics: { auto: { ...g.auto, wins: (g.auto?.wins || 0) + 1 } } }).catch(() => {}); }
+  }, 5000);
+}
+
+/** The world rests with the window: minimised it draws nothing, behind another window a few frames a second (a film on
+ *  the screen keeps the full rate), and with nobody at the keys for a while half of them (world.js start). */
+function watchWindow() {
+  const touchInputNow = () => world.noteInput();
+  for (const ev of ['keydown', 'mousemove', 'mousedown', 'wheel', 'touchstart', 'touchmove']) window.addEventListener(ev, touchInputNow, { passive: true, capture: true });
+  window.addEventListener('blur', () => { world.unfocused = true; });
+  window.addEventListener('focus', () => { world.unfocused = false; world.noteInput(); });
+  api.on?.('app:visible', (on) => { world.unseen = on === false; world.noteInput(); });
+  world.watching = () => !!mediaPlayer.current && mediaPlayer.mode === 'screen';
+}
+
 /** Behind the world map the world stands still: a small still of it under the veil of the panel layer, in place of the
  *  blurred view through it (world map CSS). A paused 3D canvas did not reach the screen on some Windows systems, and
  *  the margins around the map stayed black there. */
@@ -387,6 +454,37 @@ document.addEventListener('pointerlockchange', () => { if (hud) hud.showClickHin
 
 // what a thing in the world needs from the backend (the browser version has not all of it, core/platform.js)
 const FEATURE_OF = { podcasts: 'podcasts', news: 'feeds', catalog: 'catalog', mediathek: 'mediathek', browser: 'browser', audiobook: 'audiobooks', audiobooks: 'audiobooks', screen: 'mediathek' };
+// ---- the reader's own pictures on the walls (world/posters.js, ui/posters-panel.js) ---------------------------------
+let posterBar = null, posterTimer = null;
+function initPosters() {
+  posterBar = new PosterBar($('#hud'), ctx, world);
+  // the wall shows a change at once, the settings are written when the slider rests; until they have answered, what
+  // they send (an older list) changes nothing on the walls
+  let from = null;
+  world.posters.onChange = (list) => {
+    if (!world.posters.saving) from = state.settings.posters || [];
+    world.posters.saving = true; clearTimeout(posterTimer);
+    posterTimer = setTimeout(async () => {
+      posterTimer = null;
+      // another device may have hung something in these moments (web/sync.js): both stay
+      const next = merge3(from, list, state.settings.posters || [], { prefer: 'mine' });
+      state.settings.posters = from = next;
+      try { await api.settings.set({ posters: next }); } catch (e) { console.warn('[posters]', e?.message || e); }
+      if (!posterTimer) { world.posters.saving = false; if (next !== list) world.posters.apply(next); }
+    }, 350);
+  };
+}
+/** The player in front of a hung poster, looking at it (the list "An der Wand"). */
+function lookAtPoster(id) {
+  const p = world.posters.get(id), w = p && world.posters.walls.get(p.wall);
+  if (!w) return;
+  world.actions.leaveSeat();
+  const x = w.origin.x + w.right.x * p.u, z = w.origin.z + w.right.z * p.u, d = Math.min(2.6, Math.max(1.5, p.w * 1.6 + 0.7));
+  world.player.transition = null;
+  world.player.setPose(x + w.normal.x * d, z + w.normal.z * d, Math.atan2(w.normal.x, w.normal.z), Math.atan2(p.y - 1.68, d));
+  if (!state.entered) bus.emit('world:enter');
+}
+
 function onInteract(kind, payload) {
   audio.sfx('click');
   if (FEATURE_OF[kind] && !has(FEATURE_OF[kind])) { toast(tr(UNAVAILABLE)); return; }
@@ -406,6 +504,7 @@ function onInteract(kind, payload) {
     // the panel opens at the country the crosshair rests on (the whole world when it rests on the sea or the frame)
     case 'worldmap': openPanel('worldmap', { aim: wallMapAim(payload?.hit) }, ctx); break;
     case 'screen': if (mediaPlayer.current) mediaPlayer.toggle(); else openPanel('mediathek', {}, ctx); break;
+    case 'posters': openPanel('posters', { edit: payload.edit }, ctx); break;
     case 'gallery': openPanel('gallery', { slot: payload.slot }, ctx); break;
     case 'audiobook': case 'audiobooks': audiobookAction(kind, payload, ctx); break;
     case 'return': if (state.basket.length) { world.actions.returnAll(); toast(t('hud.returned')); audio.sfx('bell'); } else openPanel('basket', {}, ctx); break;
@@ -416,7 +515,8 @@ async function openReader(id, extra = {}) {
   const book = world.booksById?.[id] || state.library.books.find((b) => b.id === id);
   if (!book) return;
   if (!state.basket.includes(id) && !extra.noBorrow) { world.actions.takeBook(id, { silent: true }); }
-  await api.library.borrow(id, true).catch(() => {});
+  // (a full basket takes no book: it is read without being borrowed)
+  if (extra.noBorrow || state.basket.includes(id)) await api.library.borrow(id, true).catch(() => {});
   openPanel('reader', { id, ...extra }, ctx);
 }
 
@@ -430,6 +530,7 @@ function bindBus() {
   // at once: the shelf is rebuilt while the reader fades out (the fade runs on the compositor and stays smooth)
   bus.on('reader:closed', ({ id, currentPageText }) => { if (id) { world.actions.markOpen(id, currentPageText); noteRecent(id, { now: true }); } });
   bus.on('world:department', (name) => setDepartment(name));
+  bus.on('graphics:measure', () => { const auto = startAuto(null, world.gpuName, navigator.hardwareConcurrency || 8); world.resetFrameStats(); api.settings.set({ graphics: { auto: { ...auto, failed: [] } } }).catch(() => {}); });
   bus.on('gallery:hang', ({ url, slot }) => { world.actions.hangPainting(url, slot); toast(t('hud.hung')); });
   bus.on('painting:saved', ({ url }) => world.actions.setEaselImage(url));
   // the easel shows the watercolour painted last (a plain white canvas before the first one)
@@ -457,19 +558,22 @@ function bindBus() {
   window.addEventListener('paintings:progress', (e) => world.actions.setPaintings(e.detail.list, state.settings.paintings?.mode || 'impressionist'));
 }
 
-/** The radial menu's choice: walk to the department (all departments stand in the book room), or switch the room
- *  to it (a library too big for the walls shows one department at a time). */
+/** The radial menu's choice: walk to the department when it stands in the book room, or switch the room to its hall
+ *  (a library too big for the walls is divided into halls, world/halls.js). */
 function setDepartment(name) {
   if (!name) return;
-  if (world.layout?.allDepartments) {
+  if (world.runOf(name)) {
     closeAllPanels();
     if (world.showDepartment(name, fadeAround)) { state.department = name; hud.setDepartment(name); }
     return;
   }
-  if (name === state.department) return;
+  if (world.layout?.allDepartments) return;
   closeAllPanels();
   fadeAround(() => {
     world.setDepartment(name);
+    // in the new hall: straight to the department (a hall as a whole starts at its first one)
+    const run = world.runOf(world.department);
+    if (run && !world.actions.seatedId) { const p = world.departmentPose(run); world.player.transition = null; world.player.setPose(p.x, p.z, p.yaw, p.pitch); }
     state.department = world.department;
     try { localStorage.setItem('lesesaal.department', state.department || ''); } catch {}
     hud.setDepartment(state.department);
@@ -562,6 +666,7 @@ function bindKeys() {
       if (e.key === 'Escape') { const top = currentPanel(); if (top.name === 'menu' && !state.entered) return; closePanel(); e.preventDefault(); }
       return;
     }
+    if (posterBar?.onKey(e)) { e.preventDefault(); return; }
     if (fulltextKey(e)) { openPanel('search', {}, ctx); e.preventDefault(); return; }
     switch (e.code) {
       case 'Escape': openPanel('menu', {}, ctx); break;
@@ -580,6 +685,9 @@ function bindKeys() {
       case 'KeyB': openPanel('basket', {}, ctx); break;
       case 'Tab': e.preventDefault(); wheel?.show(true); break;
       case 'KeyG': openPanel('menu', { tab: 'places' }, ctx); break;
+      case 'KeyN': if (e.ctrlKey || e.metaKey || e.altKey) return; openPanel('posters', {}, ctx); break;
+      // U: "Stöbern", the library narrowed down by clicks instead of typing (ui/browse.js)
+      case 'KeyU': if (e.ctrlKey || e.metaKey || e.altKey) return; openPanel('browse', {}, ctx); break;
       case 'KeyM': openPanel('records', {}, ctx); break;
       // the programmes of the desktop app: the browser version says so instead of opening an empty panel
       case 'KeyV': if (!has('mediathek')) { toast(tr(UNAVAILABLE)); return; } openPanel('mediathek', {}, ctx); break;
@@ -605,17 +713,30 @@ function bindKeys() {
 }
 
 function onSettingsChanged(s) {
+  // the quality "Automatisch" chosen for the first time: the graphics chip says where to begin
+  if (s.graphics?.quality === 'auto' && !s.graphics.auto && world) { bus.emit('graphics:measure'); }
   applyTheme(themeOf(s));
   i18n.setLanguage(s.language || 'de');
-  world.applySettings(s);
+  hud?.refresh();
+  world.applySettings(effectiveSettings(s));
+  plainGraphics(s);
+  followStyle(s);
   audio.setVolumes?.({ music: s.audio?.music, ambient: s.audio?.ambient, sfx: s.audio?.sfx });
   if (s.paintings?.mode !== lastPaintingsMode) { lastPaintingsMode = s.paintings?.mode; loadPaintings(s, api).then((list) => world.actions.setPaintings(list, s.paintings?.mode || 'impressionist')); }
-  hud.refresh();
+  hud?.refresh();
 }
 let lastPaintingsMode = null;
 
 let rebuildTimer = null, lastShelfKey = '';
 const shelfKeyOf = (s) => s.departments.map((d) => d.name + ':' + d.shelves.map((sh) => sh.name + '=' + sh.bookIds.length).join(',')).join('|');
+/** Where a book is in the list of the current state: every book that is indexed asks (10,000 times in a large library). */
+let placeList = null, places = null;
+function placeOfBook(books, id) {
+  if (placeList !== books) { placeList = books; places = new Map(books.map((b, i) => [b.id, i])); }
+  let i = places.get(id) ?? -1;
+  if (i < 0 || books[i]?.id !== id) { i = books.findIndex((b) => b.id === id); places.set(id, i >= 0 ? i : books.length); }
+  return i;
+}
 function onLibraryUpdate(s) {
   state.library = s;
   // the scan state goes to the chip as it arrives: a delayed rebuild would put back an old one ("16 / 17")
@@ -635,7 +756,7 @@ function onLibraryUpdate(s) {
     world.updateLibrary(cur);
     hud.setDepartment(world.department);
     wheel?.refresh();
-    world.actions.setBasket(state.basket.filter((id) => cur.books.some((b) => b.id === id)));
+    world.actions.setBasket(state.basket.filter((id) => world.booksById?.[id]));
   }, s.scan?.active ? 9000 : 800);
 }
 

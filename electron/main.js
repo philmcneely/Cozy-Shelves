@@ -215,6 +215,11 @@ function createMainWindow() {
   mainWin.on('app-command', (e, cmd) => {
     if (cmd === 'browser-backward' || cmd === 'browser-forward') broadcast('app:nav', cmd === 'browser-backward' ? -1 : 1);
   });
+  // minimised or hidden: the world draws nothing (the page is never told by itself, backgroundThrottling is off)
+  if (!hidden) {
+    for (const ev of ['minimize', 'hide']) mainWin.on(ev, () => broadcast('app:visible', false));
+    for (const ev of ['restore', 'show', 'focus']) mainWin.on(ev, () => broadcast('app:visible', true));
+  }
   mainWin.on('enter-full-screen', () => settings.set({ window: { ...settings.get('window'), fullscreen: true } }));
   mainWin.on('leave-full-screen', () => settings.set({ window: { ...settings.get('window'), fullscreen: false } }));
   if (isDev && process.env.COZYSHELVES_DEVTOOLS) mainWin.webContents.openDevTools({ mode: 'detach' });
@@ -356,6 +361,21 @@ function registerIpc() {
   // calibre (library/calibre.js, calibre-tools.js): the libraries found, the program that converts other formats, the departments of a folder
   ipcMain.handle('calibre:info', () => library.calibreInfo());
   ipcMain.handle('calibre:setGroup', (e, folderPath, by) => library.setCalibreGroup(folderPath, by));
+  ipcMain.handle('calibre:setRead', (e, folderPath, column) => library.setCalibreRead(folderPath, column));
+  // a library the installed calibre knows becomes a books folder (only one of those: the page names no paths of its own)
+  ipcMain.handle('calibre:add', (e, root) => {
+    if (!library.knownCalibre().includes(root)) return null;
+    const folders = [...(settings.get('folders') || []), { path: root, mode: 'structured' }];
+    settings.set('folders', folders);
+    allowedRoots.add(root);
+    library.scanAll();
+    return folders;
+  });
+  ipcMain.handle('calibre:show', async (e, id) => {
+    const link = library.calibreLink(id);
+    if (!link) return false;
+    try { await shell.openExternal(link); return true; } catch { return false; }
+  });
   ipcMain.handle('calibre:setPath', (e, p) => {
     const cur = settings.get('calibre') || {};
     settings.set('calibre', { ...cur, path: String(p || '').trim().slice(0, 500) });

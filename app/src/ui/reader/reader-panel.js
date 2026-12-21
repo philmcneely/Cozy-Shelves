@@ -1,5 +1,5 @@
 // Reader panel: full-screen book reading on top of the 3D library.
-// Renders EPUB/MOBI/AZW3/FB2/CBZ/PDF with foliate-js and TXT/MD/HTML/DOCX/RTF through a small
+// Renders EPUB/MOBI/AZW3/FB2/CBZ/DJVU/PDF with foliate-js and TXT/MD/HTML/DOCX/RTF through a small
 // text→book adapter (text-book.js). Themes, page-turn animation, bookmarks, annotations,
 // dictionary/translation/Wikipedia, sidebar (TOC/bookmarks/notes/search/chess positions), TTS and
 // a chess side pane for chess books. See docs/CONTRACTS.md.
@@ -20,7 +20,7 @@ import { createSearchHit, SEARCH_ICON } from './reader-hit.js';
 import { fetchReadable, openSystemBrowser, openBrowserPanel, resolveUrl, isHttpUrl, isLocalUrl, hostOf, externalLabel, fileUrlFromPath, pathFromFileUrl, localizeResources } from './link-nav.js';
 
 const VENDOR = new URL('vendor/foliate-js/', document.baseURI).href;
-const FOLIATE_FORMATS = ['pdf', 'epub', 'mobi', 'azw3', 'fb2', 'fbz', 'cbz'];
+const FOLIATE_FORMATS = ['pdf', 'epub', 'mobi', 'azw3', 'fb2', 'fbz', 'cbz', 'djvu'];
 const sessionState = { chessOpen: new Map() }; // per-session UI state (chess pane) keyed by book id
 
 // pdf.js 5.5 uses the "Map upsert" proposal (Chromium ≥ 142); older Chromiums (e.g. Playwright's) get a tiny polyfill
@@ -797,6 +797,7 @@ export async function mount(container, ctx, params = {}) {
         doc = { ...doc, url: target, title: doc.title || name };
         if (doc.html) doc.html = await localizeResources(doc.html, target, api);
       } else doc = await fetchReadable(api, target);
+      if (R.closed) return false;
       const src = doc.html != null ? { html: doc.html } : { text: doc.text || '' };
       const docUrl = doc.url || target;
       const fbook = makeTextBook(src, { title: doc.title, author: doc.author, language: doc.language || '', format: 'html', baseHref: docUrl });
@@ -814,6 +815,7 @@ export async function mount(container, ctx, params = {}) {
       showNotice(T('Gelesen aus {h}. Die Rücktaste führt zurück.', 'Read from: {h} – Backspace goes back', { h: hostOf(docUrl) }), 3200);
       return true;
     } catch (e) {
+      if (R.closed) return false;   // the book was put away while the page was loading
       console.warn('[reader] in-app navigation failed', target, e);
       if (await openBrowserPanel(target, ctx)) return false;  // an in-app browser panel, if one exists
       showLinkError(target, e);

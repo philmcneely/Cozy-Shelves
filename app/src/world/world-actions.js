@@ -1,6 +1,8 @@
 // Interaction layer of the world: looking at things, taking books, the basket, sitting at tables,
 // books lying on tables, paintings, teleports and the small animated props.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { pieceGeometries } from '../ui/chess/pieces-3d.js';
 import { makeBookMesh, makeOpenBookMesh, loadCover, disposeBookMesh, hasCoverImage } from './books.js';
 import { spineWidth, bookHeight } from './layout.js';
 import { EYE } from './player.js';
@@ -149,11 +151,18 @@ export class Actions {
     const topMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.5 });
     topMat.userData.disposable = true;
     const board = new THREE.Mesh(boxGeo(0.42, 0.02, 0.42), [M.wood('walnut'), M.wood('walnut'), topMat, M.wood('walnut'), M.wood('walnut'), M.wood('walnut')]); board.position.y = 0.01; board.castShadow = true; board.receiveShadow = true; g.add(board);
-    const white = M.plain(0xf0e6d0, { roughness: 0.4 }), black = M.plain(0x2a2320, { roughness: 0.4 });
-    const rnd = seeded(5);
-    const sq = 0.36 / 8;
-    for (let i = 0; i < 8; i++) { for (const [row, mat] of [[1, white], [6, black]]) { const p = new THREE.Mesh(cylGeo(0.008, 0.012, 0.03, 8), mat); p.position.set(-0.18 + sq * (i + 0.5), 0.035, -0.18 + sq * (row + 0.5)); g.add(p); } }
-    for (let i = 0; i < 8; i++) { for (const [row, mat] of [[0, white], [7, black]]) { const h = [0.045, 0.05, 0.055, 0.07, 0.065, 0.055, 0.05, 0.045][i]; const p = new THREE.Mesh(cylGeo(0.01, 0.014, h, 8), mat); p.position.set(-0.18 + sq * (i + 0.5), 0.02 + h / 2, -0.18 + sq * (row + 0.5)); g.add(p); } }
+    // the pieces of the 3D board (ui/chess/pieces-3d.js) in a small, coarse edition: one mesh per colour
+    const geos = pieceGeometries({ coarse: true }), sq = 0.36 / 8, rnd = seeded(5), order = ['rook', 'knight', 'bishop', 'queen', 'king', 'bishop', 'knight', 'rook'];
+    const sets = [[1, 0, Math.PI, M.plain(0xe6cfa2, { roughness: 0.38 })], [6, 7, 0, M.plain(0x33190f, { roughness: 0.34 })]];
+    for (const [pawns, back, turn, mat] of sets) {
+      const parts = [];
+      for (let i = 0; i < 8; i++) for (const [role, row] of [['pawn', pawns], [order[i], back]]) {
+        const p = geos[role].clone(); p.rotateY(turn + (rnd() - 0.5) * 0.5); p.scale(sq, sq, sq);
+        p.translate(-0.18 + sq * (i + 0.5) + (rnd() - 0.5) * 0.004, 0.0205, -0.18 + sq * (row + 0.5) + (rnd() - 0.5) * 0.004); parts.push(p);
+      }
+      g.add(new THREE.Mesh(mergeGeometries(parts, false), mat));
+      for (const p of parts) p.dispose();
+    }
     g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
     g.userData.footprint = null;
     return g;
@@ -162,8 +171,16 @@ export class Actions {
   // ------------------------------------------------------------- looking / hints ----
   update(dt) {
     for (const a of [...this.anims]) { if (a.update(dt)) this.anims.splice(this.anims.indexOf(a), 1); }
+    this.#poster();
     this.rayTimer -= dt;
     if (this.rayTimer <= 0) { this.rayTimer = 0.05; this.#look(); this.#reach(); }
+  }
+  /** A poster in the hand follows the crosshair (posters.js); a bookcase or a pillar in front of the wall is in the way. */
+  #poster() {
+    const w = this.world, po = w.posters;
+    if (!po?.carry) return;
+    this.raycaster.setFromCamera(CENTER, w.camera);
+    po.frame(this.raycaster.ray, (ray, d) => this.occluders.some((b) => !b.containsPoint(ray.origin) && ray.intersectBox(b, _hitPoint) && _hitPoint.distanceTo(ray.origin) < d - 0.06));
   }
   /** A seat further away than SEAT_REACH is aimed at, but out of reach: target.near tells the HUD (crosshair ring). */
   #reach() {
@@ -185,7 +202,7 @@ export class Actions {
    */
   #look() {
     const w = this.world;
-    if (!w.player.enabled || w.player.transition) { this.#setTarget(null); return; }
+    if (!w.player.enabled || w.player.transition || w.posters?.carry) { this.#setTarget(null); return; }
     const rc = this.raycaster;
     rc.setFromCamera(CENTER, w.camera);
     const far = rc.far = w.player.seated ? 2.2 : 3.2;
@@ -267,6 +284,9 @@ export class Actions {
       if (it) { target = { type: 'interact', kind: it.kind, label: it.label, standAt: it.standAt, distance: h.distance }; aim = null; best = h.distance; }
     }
     if (!target && held != null) target = this.target;
+    // a poster the reader hung: also high up on the wall
+    const po = target ? null : w.posters?.pick(ray, wall);
+    if (po) { target = { type: 'poster', poster: po.poster, kind: 'poster:' + po.poster.id, distance: po.distance }; aim = null; }
     // a big thing on a wall (the world map, placement meta.reach) answers from as far as it is looked at
     if (!target && this.farReach) { target = this.#lookFar(ray, wall); aim = this.farHit; }
     this.aimHit = target?.type === 'interact' ? aim : null;
@@ -326,6 +346,12 @@ export class Actions {
    */
   act(key) {
     const t = this.target; const w = this.world;
+    // a poster in the hand: E, a click or a tap hangs it, R turns it by an eighth
+    if (w.posters?.carry && ['E', 'Click', 'R', 'F'].includes(key)) {
+      if (key === 'R') w.posters.eighth(1);
+      else if (key !== 'F' && w.posters.place()) w.opts.onSfx?.('page');
+      return true;
+    }
     if (w.player.seated) {
       if (key === 'Space') { this.stand(); return true; }
       if (key === 'Move') { if (!w.player.seatedReady || w.player.transition || !w.player.enabled) return false; this.stand(); return true; }
@@ -354,6 +380,12 @@ export class Actions {
     }
     // (already seated: a second quick click or E on the chair, before the look ray has let go of it)
     if (t.type === 'seat' && key === 'E') { if (w.player.seated || this.seatDistance(t.seat) > SEAT_REACH) return false; this.sit(t.seat.id); return true; }
+    // a poster: E takes it into the hand again, F opens its card (size, angle, over and under), R the book it belongs to
+    if (t.type === 'poster') {
+      if (key === 'E') { w.posters.lift(t.poster.id); return true; }
+      if (key === 'R' && t.poster.bookId && w.booksById?.[t.poster.bookId]) { w.opts.onInteract?.('bookinfo', { id: t.poster.bookId }); return true; }
+      if (key === 'F' || key === 'R') { w.opts.onInteract?.('posters', { edit: t.poster.id }); return true; }
+    }
     if (t.type === 'painting' && key === 'E') { w.opts.onInteract?.('gallery', { slot: t.slot }); return true; }
     if (t.type === 'lamp' && key === 'E') { this.switchLamp(t); return true; }
     if (t.type === 'interact' && t.kind === 'cat' && key === 'E') { w.cat?.pet(w.camera.position); return true; }
@@ -451,7 +483,7 @@ export class Actions {
       t += dt;
       if (t < 0.9) { const k = easeInOut(t / 0.9); mesh.position.lerpVectors(from, out, k); mesh.quaternion.slerpQuaternions(q0, e.quat, k); const s = 0.3 + k * 0.7; mesh.scale.set(s, s, s); }
       else if (t < 1.2) { const k = easeOut((t - 0.9) / 0.3); mesh.position.lerpVectors(out, e.pos, k); mesh.scale.set(1, 1, 1); }
-      else { w.dynamic.remove(mesh); disposeBookMesh(mesh); w.books.setHidden(id, false); w.opts.onSfx?.('book-place'); return true; }
+      else { w.dynamic.remove(mesh); disposeBookMesh(mesh); if (!this.basket.includes(id)) w.books.setHidden(id, false); w.opts.onSfx?.('book-place'); return true; }
       return false;
     } });
   }
@@ -681,7 +713,8 @@ export class Actions {
   /** Move the player in front of the shelf where a book stands */
   goToBook(id) {
     // a second copy of a book that stands once: to the copy on the shelf (layout.js shownAs)
-    const w = this.world; const e = w.books.entry(id) || w.books.entry(w.layout?.shownAs?.get(id)); if (!e) return false;
+    const w = this.world; w.goToHallOf(id);   // a large library: the book may stand in another hall
+    const e = w.books.entry(id) || w.books.entry(w.layout?.shownAs?.get(id)); if (!e) return false;
     const dist = 1.0;
     const p = e.pos.clone().addScaledVector(e.forward, dist); p.y = EYE;
     const yaw = Math.atan2(e.forward.x, e.forward.z); // face the shelf (look along -forward)

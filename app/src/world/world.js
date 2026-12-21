@@ -134,6 +134,7 @@ class SoftBloom extends UnrealBloomPass {
 import { M } from './materials.js';
 import * as F from './furniture.js';
 import { Parts, boxGeo, boxGeoUV, planeGeo, planeGeoUV, aabb, clamp, lerp } from './geo.js';
+import { answersTo } from './halls.js';
 import { buildLayout, HALL, PASSAGE, ROOM, ROOM_H, CASING_W, CASING_D } from './layout.js';
 import { BookShelves } from './books.js';
 import { Environment } from './environment.js';
@@ -146,6 +147,7 @@ import { SHELF_GLOW, withShelfGlow } from './shelf-light.js';
 import { drawLabel } from './textures.js';
 import { signs, SIGN_DENSITY } from './signs.js';
 import { worldMapProp } from './worldmap-prop.js';
+import { Posters } from './posters.js';
 import { WallFinish } from './walls.js';
 import { Wildlife } from './wildlife.js';
 import { buildFeeder, buildHide } from './feeder.js';
@@ -163,7 +165,10 @@ import { LampSwitch, lampIdOf } from './lamp-switch.js';
 import { attachFloors } from './floors.js';
 import { Winter } from './winter.js';
 import { MobileTier } from './mobile.js';
+import { LOOK, mergeStyle, RoomBounce } from './styles.js';
+import { REST } from '../core/graphics-auto.js';
 
+const CULL = (() => { try { return new URLSearchParams(location.search).get('cull') !== '0'; } catch { return true; } })();
 const BOOKEND = () => M.plain(0xe6dfd2, { roughness: 0.5, metalness: 0.05 });
 
 // The output pass's shader (three's OutputShader) is patched before its program is built: the picture leaves it opaque
@@ -257,6 +262,8 @@ const lampTierFor = (quality) => ({ mobile: 1, low: 1, medium: 2, high: 3 }[qual
  *  level from 25 m on (garden.js) and the birds' twigs only near (birds.js). */
 const MOBILE_PIXELS = { phone: 0.6e6, tablet: 0.9e6 };
 const MOBILE_ANISO = 4;
+/** The most pixels the drawing buffer has per quality, times resolutionScale² (2560 × 1440, 1920 × 1080, 1600 × 900). */
+const PIXELS = { high: 3.7e6, medium: 2.1e6, low: 1.45e6 };
 function mobilePixels() {
   const short = Math.min(screen?.width || 0, screen?.height || 0) || Math.min(window.innerWidth, window.innerHeight);
   return short >= 600 ? MOBILE_PIXELS.tablet : MOBILE_PIXELS.phone;
@@ -364,11 +371,11 @@ export class World {
     // context keeps it until the next start)
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: opts.antialias !== false, powerPreference: 'high-performance', stencil: false });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.0;
+    this.renderer.toneMapping = LOOK.cartoon ? THREE.NeutralToneMapping : THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.0;
     this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.scene = new THREE.Scene(); this.scene.background = null;
     this.camera = new THREE.PerspectiveCamera(72, 1, 0.1, 300);
-    this.clock = new THREE.Clock();
+    this.lastTick = performance.now();
     this.static = new THREE.Group(); this.scene.add(this.static);
     this.retired = [];   // parts taken out by a rebuild, disposed after it compiled (#disposeRetired)
     this.dynamic = new THREE.Group(); this.scene.add(this.dynamic);
@@ -402,10 +409,12 @@ export class World {
     this.lampColor = new THREE.Color(); this.glowColor = new THREE.Color();
     this.settings = {};
     this.time = 0;
+    this.inputAt = 0; this.unfocused = false; this.unseen = false; this.resting = null;
     this.department = null;
     this.recent = [];
     this.actions = new Actions(this);
     this.cinema = new Cinema(this);
+    this.posters = new Posters(this);    // the reader's own pictures on the walls (posters.js)
     this.walls = new WallFinish(this);   // white, a colour or graffiti on the plaster (walls.js)
     this.audiobooks = new AudiobookShelf(this);   // the audiobook cabinet in the hall, with audiobook folders (audiobook-shelf.js)
     this.sky = new SkyState(this);       // the clock and the weather: time modes, combined and changing weather (sky-state.js)
@@ -440,6 +449,7 @@ export class World {
     // Software rendering (SwiftShader, llvmpipe) cannot afford it; ?ao=1 forces it for screenshots.
     let gl = '';
     try { const c = r.getContext(); const ext = c.getExtension('WEBGL_debug_renderer_info'); gl = ext ? c.getParameter(ext.UNMASKED_RENDERER_WEBGL) : c.getParameter(c.RENDERER); } catch {}
+    this.gpuName = String(gl);
     this.softwareGL = /swiftshader|llvmpipe|software/i.test(String(gl));
     this.forceAO = new URLSearchParams(location.search).get('ao') === '1';
     this.ao.blendIntensity = 0.8;
@@ -457,6 +467,12 @@ export class World {
     this.godrays = new GodRays(this);
     this.godrays.attach(this.composer, this.renderPass, this.bloom, this.output);
     mergeBloom(this.output);
+    this.style = mergeStyle(this.output, this.vignette.uniforms);   // the comic's lines and colours, the camera's grain (styles.js)
+    if (LOOK.realistic) {
+      this.bounce = new RoomBounce(this);
+      this.ao.blendIntensity = 0.95;
+      this.ao.updateGtaoMaterial({ radius: 0.55, scale: 1.7 });
+    }
   }
   /** The frame through the composer: the scene into the multisampled buffer, everything after it on the plain one. */
   #renderComposed(dt) {
@@ -465,7 +481,8 @@ export class World {
     c.readBuffer = c.renderTarget1; c.writeBuffer = c.renderTarget2;
     // the scene's depth is resolved out of the multisampled buffer only for the rays, its one reader (godrays.js): at
     // night, in rain or with the rays off that copy (a shader pass under ANGLE, 0.17 ms at 2560 × 1440) is left out
-    c.renderTarget1.resolveDepthBuffer = this.godrays.active;
+    c.renderTarget1.resolveDepthBuffer = this.godrays.active || LOOK.cartoon;
+    this.style?.update(this);
     const u = this.output.uniforms;
     u.tBloom.value = this.bloom.enabled ? this.bloom.texture : null; u.uBloomOn.value = this.bloom.enabled ? 1 : 0;
     c.render(dt);
@@ -482,7 +499,11 @@ export class World {
     const dpr = Math.min(window.devicePixelRatio, 2);
     // 'mobile': a budget of pixels instead of a share of the display's (the resolution scales the budget), never more
     // than the display has
-    this.renderer.setPixelRatio(this.mobile ? Math.min(dpr, Math.sqrt(mobilePixels() * scale * scale / Math.max(1, w * h))) : dpr * scale);
+    // the other qualities: the display's own pixels up to a budget (PIXELS). A 4K display at 'high' was 8 million pixels
+    // with four samples each, more than most graphics cards draw 60 times a second; the picture is scaled up instead
+    const budget = this.mobile ? mobilePixels() : PIXELS[this.quality] || PIXELS.high;
+    const fit = Math.sqrt(budget * scale * scale / Math.max(1, w * h));
+    this.renderer.setPixelRatio(this.mobile ? Math.min(dpr, fit) : Math.min(dpr * scale, fit));
     this.renderer.setSize(w, h, false);
     // the composer keeps the pixel ratio it was made with: without this, bloom, AO and the rays rendered at one pixel
     // per CSS pixel whatever the display or the resolution setting
@@ -507,7 +528,7 @@ export class World {
     this.library = library;
     if (opts.department !== undefined) this.department = opts.department;
     if (opts.recent) this.recent = opts.recent;
-    this.layout = buildLayout(library.departments, booksById, { department: this.department, recent: this.recent, shelves: this.settings?.shelves });
+    this.layout = buildLayout(library.departments, booksById, { department: this.department, hall: this.layout?.hall, recent: this.recent, shelves: this.settings?.shelves });
     this.department = this.layout.department;
     // which lamps get a real light depends on the graphics quality (furniture.js: tier)
     this.lampTier = lampTierFor(this.settings.graphics?.quality || this.quality);
@@ -520,6 +541,7 @@ export class World {
     this.#buildPlacements(); lap('placements');
     this.cinema.onBuilt();
     this.walls.build(this.layout);   // once: the walls never move
+    if (!this.posters.walls.size) { this.posters.build(this.walls.specs); this.posters.apply(this.settings?.posters); }
     this.#buildShelves(); lap('shelves');
     if (!this.env) this.env = new Environment(this.scene, this.renderer, this.layout);
     else this.env.setLayout(this.layout);
@@ -537,12 +559,17 @@ export class World {
     this.lampSwitch.prepare(this.static);   // every glowing lamp part carries its lamp's number into the batches
     this.#batchStatic(); lap('batch');
     // the quality 'mobile' (mobile.js): its pool of lights, the trees and the openings of this build
-    this.mobileTier.setup(this.builtMobile);
+    // (every quality leaves out what no opening shows; ?cull=0 draws it all, for comparisons)
+    this.mobileTier.cull = CULL;
+    this.mobileTier.setup(true, { pooled: this.quality !== 'high', lights: this.builtMobile ? 4 : this.quality === 'low' ? 6 : 9, shadows: this.quality === 'medium' });
+    this.bounce?.lampShadows();
+    this.bounce?.invalidate();
     this.#padLights();
     this.#warmUp(); lap('warmup');
     this.#disposeRetired();   // after the new materials took over the shader programs (#clearStatic)
     this.focusDepartment = undefined; this.focusT = 0;
     if (!this.layout.allDepartments) this.opts.onDepartment?.(this.department, this.layout.departments);
+    this.builtAt = performance.now();
     (this.buildTimes = this.buildTimes || []).push(Math.round(performance.now() - t0));
   }
 
@@ -575,7 +602,7 @@ export class World {
     if (!this.library || !this.layout || !this.shelfGroup) return false;
     const department = opts.department !== undefined ? opts.department : this.department;
     const recent = opts.recent || this.recent;
-    const next = buildLayout(this.library.departments, this.booksById, { department, recent, shelves: this.settings?.shelves });
+    const next = buildLayout(this.library.departments, this.booksById, { department, hall: this.layout.hall, recent, shelves: this.settings?.shelves });
     const prev = this.layout.bookcases;
     // the same cases in the same places (the free wall, its pictures and the panelling stay as they are)
     const same = next.bookcases.length === prev.length && next.bookcases.every((bc, i) => bc.id === prev[i].id && bc.x === prev[i].x && bc.z === prev[i].z) && next.allDepartments === this.layout.allDepartments;
@@ -583,8 +610,9 @@ export class World {
     this.static.remove(this.shelfGroup); this.retired.push(this.shelfGroup); this.shelfGroup = null;
     this.layout = next; this.department = next.department; this.recent = recent;
     this.#buildShelves();
-    if (this.builtMobile) this.mobileTier.refreshShelves();
+    this.mobileTier.refreshShelves();
     this.reflections?.invalidate();
+    this.bounce?.invalidate(); this.bounce?.refreshShadows();
     this.actions.setBasket([...this.actions.basket]);
     this.actions.refreshDisplayTable();
     this.#warmUp();
@@ -600,7 +628,7 @@ export class World {
     if (!this.layout || !this.shelfGroup) return false;
     this.static.remove(this.shelfGroup); this.retired.push(this.shelfGroup); this.shelfGroup = null;
     this.#buildShelves();
-    if (this.builtMobile) this.mobileTier.refreshShelves();
+    this.mobileTier.refreshShelves();
     this.actions.setBasket([...this.actions.basket]);
     this.actions.refreshDisplayTable();
     this.#warmUp();
@@ -748,7 +776,7 @@ export class World {
   /** Switch the book room to another department: only when the room shows one department at a time (a library too
    *  big for its walls). With all departments on the walls it only rebuilds the shelves (showDepartment walks there). */
   setDepartment(name) {
-    if (!this.library || (name === this.department && !this.layout?.allDepartments)) return false;
+    if (!this.library || (name === this.department && !this.layout?.allDepartments && this.runOf(name))) return false;
     if (this.refreshShelves({ department: name })) return true;
     // (a seated reader stays seated through the build, as with new books: setPose and sit() again put the eye at
     // standing height and glided it back down into the seat, with the sound of sitting down, after every switch)
@@ -758,12 +786,10 @@ export class World {
   /**
    * The wheel's choice when all departments stand in the room: walk (a short glide) to about 1.8 m in front of the
    * department's first case and face it; from outside the book room through `fade` (a fade to black and back).
-   * @returns false when the room shows one department at a time (then setDepartment switches it).
+   * @returns false when it does not stand in the room (another hall: then setDepartment switches to it).
    */
   showDepartment(name, fade) {
-    const L = this.layout;
-    if (!L?.allDepartments) return false;
-    const run = (L.departmentRuns || []).find((r) => r.name === name || r.id === name);
+    const run = this.runOf(name);
     if (!run) return false;
     const pose = this.departmentPose(run);
     this.actions.leaveSeat();
@@ -777,6 +803,16 @@ export class World {
     else jump();
     this.#setFocus(run.name);
     return true;
+  }
+  /** The run of cases of a department (its name or id; also one that shares its cases or goes over several halls). */
+  runOf(name) { return (this.layout?.departmentRuns || []).find((r) => answersTo(r, name)) || null; }
+  /** Swaps the hall for the one a book stands in. false when the book is on no shelf (or stands in the room already). */
+  goToHallOf(id) {
+    const L = this.layout;
+    if (!L?.halls || this.books.entry(id)) return false;
+    const want = L.shownAs?.get(id) || id;
+    const hall = L.halls.find((h, i) => i !== L.hall && h.ids().includes(want));
+    return hall ? this.setDepartment(hall.id) : false;
   }
   /** Where to stand for a department: about 1.8 m in front of its first case, facing it, on a free spot. */
   departmentPose(run) {
@@ -793,7 +829,7 @@ export class World {
   /** The department in front of the player (HUD chip, wheel): the case of the book under the crosshair, else the
    *  nearest case in view, a few times a second. */
   #trackDepartment(dt) {
-    if (!this.layout?.allDepartments) return;
+    if (!this.layout?.allDepartments && !this.layout?.halls) return;
     this.focusT = (this.focusT || 0) - dt;
     if (this.focusT > 0) return;
     this.focusT = 0.25;
@@ -872,7 +908,7 @@ export class World {
     // (a light on no layer is not drawn: the lamps of 'mobile' stand behind its pool, mobile.js)
     this.scene.traverseVisible((o) => { if (o.isPointLight && !o.userData.pad && o.layers.mask !== 0) n++; });
     const marks = this.lightMarks || (this.lightMarks = {});
-    const mark = this.lampTier + (this.mobileTier.on ? 'm' : '');
+    const mark = this.lampTier + (this.mobileTier.lightCount ? 'm' + this.mobileTier.lightCount : '');
     const want = Math.max(marks[mark] || 0, n);
     marks[mark] = want;
     let pads = this.lightPads;
@@ -1361,14 +1397,14 @@ export class World {
     const rc = this.layout.bookcases.find((b) => b.recent);
     // everything the drawing needs, with the texts in the current language (it is drawn on a later frame)
     const spec = {
-      title: tr({ de: 'Bücherzimmer', en: 'Book room' }), deps: tr({ de: 'Abteilungen', en: 'Departments' }),
+      title: dir.hall ? tr({ de: 'Saal {n} von {of}', en: 'Hall {n} of {of}' }, dir.hall) : tr({ de: 'Bücherzimmer', en: 'Book room' }), deps: tr({ de: 'Abteilungen', en: 'Departments' }),
       entries: dir.entries.map((e) => [String(e.n), tr(e.name), e.walls.map((w) => tr(wallName[w])).join(' · ')]),
       recent: [tr({ de: 'Zuletzt gelesen', en: 'Recently read' }), tr({ de: 'am Eingang', en: 'by the entrance' })],
-      hint: this.layout.emptyLibrary ? tr(ADD_BOOKS_HINT) : dir.all ? tr({ de: 'Tab: zu einer Abteilung gehen', en: 'Tab: walk to a department' }) : tr({ de: 'Tab: Abteilung wählen', en: 'Tab: choose a department' }),
+      hint: this.layout.emptyLibrary ? tr(ADD_BOOKS_HINT) : dir.all ? tr({ de: 'Tab: zu einer Abteilung gehen', en: 'Tab: walk to a department' }) : tr({ de: 'Tab: Abteilung oder Saal wählen', en: 'Tab: choose a department or a hall' }),
       entrance: tr({ de: 'Eingang', en: 'Entrance' }),
       runs: (this.layout.departmentRuns || []).map((r) => r.parts.map((pt) => { const a = pt.slots[0], b = pt.slots[pt.slots.length - 1]; return [a.x, a.z, a.rot, b.x, b.z]; })),
       // the runs' numbers in the list (one department in the room keeps its number there)
-      nums: (this.layout.departmentRuns || []).map((r, i) => dir.entries.find((e) => e.id === r.id)?.n ?? i + 1),
+      nums: (this.layout.departmentRuns || []).map((r, i) => dir.entries.find((e) => e.id === r.id)?.n ?? (dir.hall ? '' : i + 1)),
       recentAt: rc ? [rc.x, rc.z] : null,
     };
     const rd = this.layout.bookcases.find((b) => b.read);   // the case "Gelesen" on the other side of the passage
@@ -1398,7 +1434,9 @@ export class World {
     this.#applyMobile();
     this.player.sensitivity = g.mouseSensitivity || 1; this.player.fov = g.fov || 72;
     // 0 = the display's rate; phones start at 30 (api-web.js freshProfileOverrides)
-    this.frameCap = Math.max(0, +g.frameCap || 0);
+    // (never chosen: 60; a display of 144 Hz had the card draw a quiet room 144 times a second)
+    this.frameCap = g.frameCap === undefined ? 60 : Math.max(0, +g.frameCap || 0);
+    this.saver = g.saver !== false;
 
     const wantShadows = g.shadows !== false && this.quality !== 'low';
     if (this.renderer.shadowMap.enabled !== wantShadows) {
@@ -1408,9 +1446,9 @@ export class World {
       this.scene.traverse((o) => { if (o.isMesh) { const ms = Array.isArray(o.material) ? o.material : [o.material]; for (const m of ms) if (m) m.needsUpdate = true; } });
     }
     this.bloom.enabled = g.bloom !== false && this.quality !== 'low';
-    this.ao.enabled = this.quality === 'high' && g.ssao !== false && (!this.softwareGL || this.forceAO);
+    this.ao.enabled = this.quality === 'high' && !LOOK.cartoon && g.ssao !== false && (!this.softwareGL || this.forceAO);
     this.godrays.apply(this.quality, g.godrays);   // Lichtstrahlen: half resolution on 'high', a quarter on 'medium', off on 'low'
-    const samples = this.quality === 'low' ? 0 : this.quality === 'medium' ? 2 : 4;
+    const samples = this.quality === 'low' ? (LOOK.style === 'classic' ? 0 : 2) : this.quality === 'medium' ? 2 : 4;
     if (samples !== this.msaa) {
       this.msaa = samples;
       const t = this.composer.renderTarget1;   // (the scene's buffer; the second one is never multisampled, #setupPost)
@@ -1447,6 +1485,7 @@ export class World {
     this.resize();
     this.actions.applySettings(this.settings);
     this.walls.apply(this.settings.walls);
+    if (!this.posters.saving && this.settings.posters !== this.posters.from) { this.posters.from = this.settings.posters; this.posters.apply(this.settings.posters); }
     this.lampSwitch.apply(this.settings.lampsOff);   // the lamps switched off by hand (lamp-switch.js)
     this.floors.apply(this.settings.floor);          // the floor of the rooms (floors.js)
   }
@@ -1507,11 +1546,13 @@ export class World {
     this.#disposeRetired();
     this.cinema?.dispose();
     this.walls.dispose();
+    this.posters.dispose();
     this.floors.dispose();
     this.wildlife?.dispose();
     this.fauna?.dispose();
     this.godrays?.dispose?.();
     this.reflections?.dispose?.();
+    this.bounce?.dispose();
     this.shadowWarmTarget?.dispose?.();
     this.composer?.dispose?.();
     this.renderer.dispose();
@@ -1520,14 +1561,20 @@ export class World {
   // ------------------------------------------------------------------ loop ----
   start() {
     if (this.running) return;
-    this.running = true; this.clock.start();
+    this.running = true; this.lastTick = performance.now(); this.noteInput();
     let last = 0;
     const loop = (t) => {
       if (!this.running) return;
       requestAnimationFrame(loop);
       // behind an open panel the world is blurred: 15 frames a second are plenty there, and behind the
       // full-screen reader none at all (the panels scroll and animate more smoothly without the 3D load)
-      if (this.background === 'paused') return;
+      if (this.background === 'paused' || this.unseen) return;
+      // the saver: another window has the focus, or nobody has touched anything for a while (unless a film plays)
+      this.resting = !this.background && this.saver && !this.watching?.() && (this.unfocused ? 'blurred' : t - this.inputAt > REST.idleAfter ? 'idle' : null);
+      if (this.resting) {
+        if (t - last < 1000 / (this.resting === 'idle' ? REST.idleFps : REST.blurredFps) - 4) return;
+        last = t; this.resetFrameStats(); this.frame(); return;
+      }
       if (this.background === 'dim' && t - last < 1000 / 15) return;
       // a frame cap (settings graphics.frameCap, phones: 30): a frame is skipped while the last one is younger than
       // the interval, less a slice so that a 60 Hz display at a cap of 30 draws every second frame and never a third
@@ -1541,6 +1588,8 @@ export class World {
     };
     requestAnimationFrame(loop);
   }
+  /** Somebody is there (a key, the mouse, the gamepad): the full frame rate again. */
+  noteInput() { this.inputAt = performance.now(); }
   /** The time between two drawn frames of the open world, kept for the last 120 frames (main.js lowers the resolution
    *  on a phone when the median stays slow). */
   noteFrameTime(ms) {
@@ -1563,10 +1612,11 @@ export class World {
   /** Forgets the measured frames (after a change of the resolution). */
   resetFrameStats() { this.frameTimes = null; }
   /** null (normal), 'dim' (a panel lies over the world) or 'paused' (a full-screen panel hides it). */
-  setBackground(mode) { this.background = mode || null; if (!mode) this.clock.getDelta(); }
+  setBackground(mode) { this.background = mode || null; if (!mode) this.lastTick = performance.now(); }
   stop() { this.running = false; }
   frame() {
-    const dt = Math.min(this.clock.getDelta(), 0.1);
+    const tick = performance.now(), dt = Math.min((tick - this.lastTick) / 1000, 0.1);
+    this.lastTick = tick;
     this.time += dt;
     this.updateDoor(dt);
     this.player.update(dt);
@@ -1575,6 +1625,7 @@ export class World {
       this.sky.frame(dt);
       this.env.update(dt, this.camera);
       this.reflections?.frame(dt);
+      this.bounce?.frame(dt);
     }
     // ('mobile': out of view behind the walls the animals live on without being posed, mobile.js)
     const posed = this.mobileTier.posed;
@@ -1624,7 +1675,7 @@ export class World {
     // (and outside at night the eye opens up: environment.js nightEye)
     const adapt = (1 - Math.pow(this.env?.daylight ?? 0, 1.6) * (0.18 + 0.2 * inHall)) * (this.env?.nightEye?.(this.camera.position) ?? 1);
     this.exposureNow = lerp(this.exposureNow ?? adapt, adapt, Math.min(1, dt * 1.5));
-    this.renderer.toneMappingExposure = (this.baseExposure ?? 0.94) * this.exposureNow;
+    this.renderer.toneMappingExposure = (this.baseExposure ?? 0.94) * this.exposureNow * (LOOK.cartoon ? 1.5 : LOOK.realistic ? 0.95 : 1);
     this.cinema.update(dt);
     this.actions.update(dt);
     // a little more bloom in the golden hour; the trees' shadow map, the rays and the motes (godrays.js)
@@ -1646,7 +1697,7 @@ export class World {
     return out;
   }
   /** Drawn through the composer (bloom, AO or the god rays), or straight onto the canvas. */
-  #composed() { return this.bloom.enabled || this.ao.enabled || this.godrays.wanted; }
+  #composed() { return this.bloom.enabled || this.ao.enabled || this.godrays.wanted || LOOK.style !== 'classic'; }
 }
 
 export { HALL, PASSAGE, ROOM, ROOM_H };

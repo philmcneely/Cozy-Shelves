@@ -1,4 +1,5 @@
 // Book info card: shown by the 3D world when the player looks at a book. mount(container, ctx, { id })
+import { addPicture } from '../core/poster-store.js';
 import { h, clear, formatDate, formatDuration } from '../core/dom.js';
 import { tr } from '../core/i18n.js';
 import { coverSrc } from '../core/cover-art.js';
@@ -6,9 +7,10 @@ import { isGeneratedCover } from '../world/book-art.js';
 import { readButton, readLine, copiesBlock } from './shelf-info.js';
 import { markRead } from './shelves.js';
 import { createCoverPicker } from './cover-picker.js';
+import { surnameFirst } from '../core/facets.js';
 import { has } from '../core/platform.js';
 
-const FORMAT_LABEL = { pdf: 'PDF', epub: 'EPUB', mobi: 'MOBI', azw3: 'AZW3', fb2: 'FB2', cbz: 'CBZ', txt: 'TXT', md: 'Markdown', html: 'HTML', docx: 'Word', rtf: 'RTF' };
+const FORMAT_LABEL = { pdf: 'PDF', epub: 'EPUB', mobi: 'MOBI', azw3: 'AZW3', fb2: 'FB2', cbz: 'CBZ', djvu: 'DjVu', txt: 'TXT', md: 'Markdown', html: 'HTML', docx: 'Word', rtf: 'RTF' };
 const LANG_LABEL = { de: { de: 'Deutsch', en: 'German' }, en: { de: 'Englisch', en: 'English' }, fr: { de: 'Französisch', en: 'French' }, es: { de: 'Spanisch', en: 'Spanish' }, it: { de: 'Italienisch', en: 'Italian' } };
 
 export async function mount(container, ctx, params = {}) {
@@ -49,12 +51,16 @@ export async function mount(container, ctx, params = {}) {
     // publisher and series, also those the book catalogues filled in (web-covers.js)
     if (book.publisher) facts.push(String(book.publisher).slice(0, 48));
     if (book.series) facts.push(book.seriesIndex ? T('{s}, Band {n}', '{s}, volume {n}', { s: book.series, n: book.seriesIndex }) : book.series);
+    // the stars given in calibre (two points per star)
+    if (book.rating) facts.push('★'.repeat(Math.floor(book.rating / 2)) + (book.rating % 2 ? '½' : ''));
     if (book.readingSeconds) facts.push(T('gelesen: {t}', 'read: {t}', { t: formatDuration(book.readingSeconds) }));
     const progress = Math.round((book.progress || 0) * 100);
     const desc = h('div.rd-bi-desc', book.description || '');
     const main = h('div.rd-bi-main',
       h('div.rd-bi-title', book.title || T('Ohne Titel', 'Untitled')),
       book.author ? h('div.rd-bi-author', book.author) : null,
+      // from one book to its neighbours: the author, the series (ui/browse.js)
+      h('div.rd-bi-more-of', moreOf('author', surnameFirst(book.author), T('Mehr von {n}', 'More by {n}', { n: book.author })), moreOf('series', String(book.series || '').trim(), T('Ganze Reihe zeigen', 'Show the whole series'))),
       h('div.rd-bi-place', '📚 ', [book.department, book.shelf].filter(Boolean).join(' › ') || T('Nicht einsortiert', 'Not shelved'), book.borrowed ? h('span.muted', ' · ' + T('im Korb', 'in the basket')) : null),
       h('div.rd-bi-facts', facts.map((f) => h('span.rd-bi-fact', f))),
       book.description ? [desc, moreToggle(desc)] : null,
@@ -65,8 +71,14 @@ export async function mount(container, ctx, params = {}) {
         h('button.btn.primary', { onclick: () => { bus.emit('book:open', { id: book.id }); ctx.close(); } }, '📖 ' + (progress > 0 && progress < 100 ? T('Weiterlesen', 'Continue reading') : T('Lesen', 'Read'))),
         book.borrowed
           ? h('button.btn', { onclick: () => { bus.emit('book:return', { id: book.id }); book.borrowed = false; ctx.toast?.(T('Zurück ins Regal gestellt', 'Returned to the shelf')); render(); } }, '↩ ' + T('Zurück ins Regal', 'Return to shelf'))
-          : h('button.btn', { onclick: () => { bus.emit('book:borrow', { id: book.id }); book.borrowed = true; ctx.toast?.(T('In den Korb gelegt', 'Added to the basket')); render(); } }, '🧺 ' + T('In den Korb', 'Add to basket')),
+          : h('button.btn', { onclick: () => { bus.emit('book:borrow', { id: book.id }); if (!ctx.state?.basket?.includes(book.id)) return; book.borrowed = true; ctx.toast?.(T('In den Korb gelegt', 'Added to the basket')); render(); } }, '🧺 ' + T('In den Korb', 'Add to basket')),
+        ctx.state?.library?.departments?.length ? h('button.btn.ghost', { onclick: () => { if (!ctx.state.entered) bus.emit('world:enter'); bus.emit('world:goto-book', { id: book.id }); } }, '⌖ ' + T('Im Regal zeigen', 'Show on the shelf')) : null,
+        coverUrl && ctx.posters ? h('button.btn.ghost', { onclick: async () => {
+          try { const r = await fetch(coverUrl); if (!ctx.posters().take(await addPicture(await r.blob(), { title: book.title, bookId: book.id }))) return; ctx.close(); }
+          catch (e) { console.warn('[bookinfo] poster', e?.message || e); }
+        } }, '🖼 ' + T('Cover an die Wand', 'Cover on the wall')) : null,
         h('button.btn.ghost', { onclick: () => { deptOpen = !deptOpen; render(); } }, '🏷 ' + T('Abteilung ändern', 'Change department')),
+        book.calibreId && has('calibre') ? h('button.btn.ghost', { onclick: async () => { const ok = await api.invoke('calibre:show', book.id).catch(() => false); if (!ok) ctx.toast?.(T('calibre ließ sich nicht öffnen.', 'calibre could not be opened.')); } }, '📗 ' + T('In calibre zeigen', 'Show in calibre')) : null,
         // read or not: the case "Gelesen" (ui/shelves.js)
         readButton(book, async (read) => { const updated = await markRead(book, read); if (updated) Object.assign(book, updated); render(); })),
       deptOpen ? renderDept() : null,
@@ -76,8 +88,14 @@ export async function mount(container, ctx, params = {}) {
     panel.append(
       h('div.panel-header', T('Buch', 'Book'), h('span.spacer'), h('button.btn.small.icon', { onclick: ctx.close, title: T('Schließen', 'Close'), 'aria-label': T('Schließen', 'Close') }, '✕')),
       h('div.panel-body', h('div.rd-bi-cover', cover, picker.tools()), main),
-      picker.panel(),
+      picker.panel() || '',   // (append() writes a null out as the word)
     );
+  }
+
+  function moreOf(facet, value, text) {
+    const same = (b) => b.id !== book.id && (facet === 'author' ? surnameFirst(b.author) : String(b.series || '').trim()) === value;
+    if (!value || !(ctx.state?.library?.books || []).some(same)) return null;
+    return h('button.rd-bi-more.linkish', { type: 'button', onclick: () => { ctx.close(); ctx.openPanel('browse', { sel: { [facet]: value } }); } }, text);
   }
 
   /** “mehr / weniger” for a long description – a real button so the keyboard reaches it */
@@ -131,7 +149,8 @@ export async function mount(container, ctx, params = {}) {
     unmount() { offBook?.(); offLang?.(); },
     onKey(e) {
       if (picker.onKey(e)) return true;
-      if (e.key === 'Enter' && !deptOpen && !picker.open) { bus.emit('book:open', { id: book.id }); ctx.close(); return true; }
+      // (Enter on a button is that button's)
+      if (e.key === 'Enter' && !deptOpen && !picker.open && !e.target?.closest?.('button, a, input, select, textarea')) { bus.emit('book:open', { id: book.id }); ctx.close(); return true; }
       return false;
     },
   };

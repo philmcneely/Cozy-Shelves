@@ -33,6 +33,14 @@ for (const [name, weights] of Object.entries(fonts)) {
     }
   }
 }
+// the further reading fonts of the Aa menu: only the files the reader asks for (ui/reader/reader-styles.js), no css
+for (const f of require('../app/src/ui/reader/more-fonts.json')) {
+  if (fonts[f.pkg]) continue;
+  for (const face of f.faces) for (const sub of f.ext === false ? ['latin'] : ['latin', 'latin-ext']) {
+    const file = path.join('files', `${f.pkg}-${sub}-${face}.woff2`);
+    copy(path.join(nm, '@fontsource', f.pkg, file), path.join(out, 'fonts', f.pkg, file));
+  }
+}
 fs.writeFileSync(path.join(out, 'fonts', 'fonts.css'), fontCss.join('\n') + '\n');
 
 // chessground assets (CSS + piece SVGs)
@@ -96,5 +104,9 @@ if (fs.existsSync(voiceSrc)) {
 const foliateSrc = path.join(root, 'vendor-src', 'foliate-js');
 if (fs.existsSync(foliateSrc)) copy(foliateSrc, path.join(out, 'foliate-js'));
 else console.warn('WARNING: vendor-src/foliate-js is missing - EPUB/PDF reading will not work.');
+
+// djvu-rs (DjVu pages, WebAssembly) goes beside foliate's own vendor files (vendor-src/foliate-js/djvu-worker.js)
+const djvu = (s) => fs.statSync(s).isDirectory() || /(\.js|\.wasm|LICENSE|THIRD_PARTY_NOTICES)$/.test(s);
+fs.cpSync(path.join(nm, 'djvu-rs'), path.join(out, 'foliate-js', 'vendor', 'djvu'), { recursive: true, force: true, filter: djvu });
 
 console.log('vendor assets copied to', out);
