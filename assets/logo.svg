@@ -1,14 +1,19 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="512" height="512" role="img" aria-label="Cozy Shelves">
-  <!-- The logo "Mondregal": a shelf of books under the moon and the stars. The app icons are drawn from the same
+  <!-- The logo "Mondregal": a shelf of books under the full moon and the stars. The app icons are drawn from the same
        shapes by build/logo-icons.py; change both together. -->
   <defs>
-    <mask id="moon">
-      <rect width="120" height="120" fill="#fff"/>
-      <circle cx="82" cy="32" r="14" fill="#000"/>
-    </mask>
+    <clipPath id="moon"><circle cx="74" cy="38" r="16"/></clipPath>
   </defs>
   <rect width="120" height="120" rx="28" fill="#1f2b3d"/>
-  <circle cx="74" cy="38" r="16" fill="#f3e7cf" mask="url(#moon)"/>
+  <!-- the full moon: the disc in the shade, its lit part moved to the upper left, four spots -->
+  <g clip-path="url(#moon)">
+    <circle cx="74" cy="38" r="16" fill="#dccbaa"/>
+    <circle cx="71.5" cy="35.5" r="16.2" fill="#f3e7cf"/>
+    <circle cx="67.5" cy="32.5" r="4.6" fill="#d3c09a"/>
+    <circle cx="71.8" cy="29.8" r="2.6" fill="#d3c09a"/>
+    <circle cx="78.5" cy="39.5" r="3.4" fill="#d3c09a"/>
+    <circle cx="68" cy="44.5" r="2.2" fill="#d3c09a"/>
+  </g>
   <circle cx="36" cy="30" r="2" fill="#f3e7cf"/>
   <circle cx="48" cy="44" r="1.4" fill="#f3e7cf"/>
   <circle cx="94" cy="56" r="1.6" fill="#f3e7cf"/>

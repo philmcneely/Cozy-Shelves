@@ -33,6 +33,7 @@ Alles lässt sich mit Tastatur und Maus oder mit einem Controller bedienen.
 * **Schachbrett in 3D**: neu modellierte Staunton-Figuren, gemasertes Holz, Schatten und Spiegelungen, der kleine
   Schachtisch in der Halle passt dazu.
 * **Schriften**: Über vierzig weitere Schriften im Menü Aa hinter „Weitere Schriften“.
+* **Symbol**: Über dem Bücherregal im Logo steht jetzt überall ein Vollmond mit Flecken, auch im Symbol der App.
 * **Ton**: Was auf der Leinwand läuft, ist im ganzen Haus und im Garten zu hören. Bei Schnee rauscht und knistert nichts mehr.
 
 ## Neu in 0.10.5
