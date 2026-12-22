@@ -784,6 +784,8 @@ export function doubleDoor({ w = 2.2, h = 3, wood = 'oak' } = {}) {
     for (let i = 0; i < 3; i++) p.add(boxGeoUV(w / 2 - 0.26, (h - 0.5) / 3 - 0.12, 0.02, 0.5), dark, V(cx, 0.35 + ((h - 0.5) / 3) * (i + 0.5), 0.04));
     p.add(cylGeo(0.02, 0.02, 0.16, 8), M.blackMetal(), V(cx - s * 0.16, 1.05, 0.08), [Math.PI / 2, 0, 0]);
   }
+  // the door stays shut: a dark board inside the leaves, else the sky shines through the gaps round them
+  p.add(boxGeo(w, h, 0.02), M.plain(0x120a06, { roughness: 1 }), V(0, h / 2, 0));
   const g = p.build({ name: 'door' });
   g.userData.footprint = { w: w + 0.3, d: 0.3, h };
   return g;

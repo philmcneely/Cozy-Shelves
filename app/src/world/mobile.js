@@ -33,6 +33,10 @@ const OUT = 0, HALLZ = 1, PASS = 2, ROOMZ = 3;
 /** The zone of a point by its depth: the garden in front of the facade (and round the house: the garden's own parts
  *  are always outside), the hall, the passage, the book room. */
 const zoneAt = (z) => (z > HOUSE.front ? OUT : z > HALL.z0 ? HALLZ : z > ROOM.z1 ? PASS : ROOMZ);
+/** The zones (bits) of everything between two depths: all of them, also those neither end lies in. The walls of the house
+ *  are one mesh from the garden to the end of the book room; asked only at its ends and its middle it did not belong
+ *  to the hall, and the hall's walls were gone wherever no opening was in view. */
+export function zonesBetween(z0, z1) { let bits = 0; for (let z = zoneAt(z1); z <= zoneAt(z0); z++) bits |= 1 << z; return bits; }
 const v = new THREE.Vector3(), sphere = new THREE.Sphere(), m4 = new THREE.Matrix4();
 const cam4 = [0, 1, 2, 3].map(() => new THREE.Vector3()), clipped = Array.from({ length: 8 }, () => new THREE.Vector3());
 const FULL = [-1, -1, 1, 1];
@@ -148,7 +152,7 @@ export class MobileTier {
     const s = box.getBoundingSphere(new THREE.Sphere()); s.radius += 0.2;
     let zones = 0;
     if (garden) zones = 1 << OUT;
-    else for (const z of [box.min.z - 0.2, s.center.z, box.max.z + 0.2]) zones |= 1 << zoneAt(z);
+    else zones = zonesBetween(box.min.z - 0.2, box.max.z + 0.2);
     if (!garden && (box.max.z > HOUSE.front)) zones |= 1 << OUT;
     this.items.push({ obj, sphere: s, zones, shelf });
   }

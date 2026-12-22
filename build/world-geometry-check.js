@@ -55,9 +55,13 @@ const W = load([
   ['app/src/world/water.js', ['makeWater']],
   ['app/src/world/layout.js', ['buildLayout']],
   ['app/src/world/walls.js', ['wallSpecs']],
+  ['app/src/world/mobile.js', ['zonesBetween']],
   ['app/src/world/wall-art.js', ['planMural', 'MURAL_WORDS', 'PALETTES']],
 ]);
 const { THREE } = W;
+// what runs through the whole house (its walls, floor and ceiling) belongs to every zone, also to the ones between its ends
+// (garden 1, hall 2, passage 4, book room 8): else it is left out of the picture there (world/mobile.js)
+for (const [z0, z1, want] of [[-24.2, 6.1, 15], [-24, 5, 14], [-3, 3, 2], [-20, -12, 8], [10, 50, 1]]) if (W.zonesBetween(z0, z1) !== want) { console.error(`FAIL zones from ${z0} to ${z1}: ${W.zonesBetween(z0, z1)}, not ${want}`); process.exitCode = 1; }
 
 let passed = 0, failed = 0;
 const check = (name, ok, info) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${info !== undefined ? ' ' + JSON.stringify(info) : ''}`); if (ok) passed++; else failed++; return ok; };
@@ -225,4 +229,4 @@ for (const [kind, winter] of W.COAT_LIST) {
   }
 }
 console.log(`WORLD-GEOMETRY-CHECK ${failed ? 'FAILED' : 'OK'} passed=${passed} failed=${failed}`);
-process.exitCode = failed ? 1 : 0;
+process.exitCode = failed || process.exitCode ? 1 : 0;
