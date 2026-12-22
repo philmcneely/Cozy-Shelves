@@ -65,6 +65,8 @@ const DEFAULTS = {
   // Archive, Google Books, Amazon's pictures by ISBN), else the picture most image search results agree on
   // (library/web-covers.js)
   webCovers: true,
+  // a cover or poster taken into the hand for the wall is looked up once more in a higher quality (library/poster-search.js)
+  posterSharp: false,
   // the reader's own key for the Google Books API ('' none: keyless requests currently get no quota)
   googleBooksKey: '',
   // the image search engines asked for covers the catalogues do not know, each within its own small budget

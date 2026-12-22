@@ -225,6 +225,7 @@ export async function indexBook(job) {
  *             (the input of the fingerprints)
  *   preview → a small JPEG of the content (the choice in the book info card), this many pixels tall
  *   jpeg    → the content as the stored cover, at most this many pixels tall, with its average colour
+ *   gain    → how much of its detail a copy this many pixels tall loses (detailGain)
  */
 export async function imageJob(job) {
   const blob = job.bytes ? new Blob([job.bytes]) : await fetch(job.url).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); });
@@ -235,7 +236,7 @@ export async function imageJob(job) {
     const out = { ok: true, width: W, height: H };
     const small = smallPixels(bmp, W, H);
     if (job.stats) out.stats = pageStats(small.data, small.w, small.h);
-    if (job.grid || job.preview || job.jpeg) {
+    if (job.grid || job.preview || job.jpeg || job.gain) {
       const ring = trimBox(small.data, small.w, small.h);
       const box = coverBox(small.data, small.w, small.h, ring);
       const sx = W / small.w, sy = H / small.h;
@@ -245,6 +246,7 @@ export async function imageJob(job) {
       // (web-covers.js tries another one first); a cover in a frame of its own colour is no such thing
       const c = ring.color || [0, 0, 0];
       out.framed = !!ring.trimmed && 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2] >= 225 && Math.max(...c) - Math.min(...c) <= 24;
+      if (job.gain) out.gain = detailGain(bmp, crop, job.gain);
       if (job.grid) out.grid = gridOf(small.data, small.w, small.h, box);
       if (job.preview) out.preview = cropToJpeg(bmp, crop, job.preview, 0.8).dataUrl;
       if (job.jpeg) { const j = cropToJpeg(bmp, crop, job.jpeg, 0.88); Object.assign(out, { jpeg: j.dataUrl, color: j.color, jpegWidth: j.w, jpegHeight: j.h }); }
@@ -263,6 +265,29 @@ async function decodePicture(blob) {
     img.onerror = () => { URL.revokeObjectURL(url); resolve(null); };
     img.src = url;
   });
+}
+/**
+ * How much of a picture's detail a copy `low` pixels tall loses, as a share of what the next step down (by the same
+ * factor) loses: made that small and large again, the mean difference of the brightness is what was lost. Low for a
+ * small file that was only blown up: it is no better than the small one (electron/library/poster-search.js finer).
+ */
+function detailGain(src, crop, low) {
+  const h = Math.min(2600, Math.round(crop.h)), w = Math.max(1, Math.round(crop.w * h / crop.h));
+  if (low >= h) return 0;
+  const draw = (from, x, y, sw, sh, dw, dh) => {
+    const c = document.createElement('canvas'); c.width = dw; c.height = dh;
+    const g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; g.fillStyle = '#fff'; g.fillRect(0, 0, dw, dh);
+    g.drawImage(from, x, y, sw, sh, 0, 0, dw, dh); return c;
+  };
+  const a = draw(src, crop.x, crop.y, crop.w, crop.h, w, h), A = a.getContext('2d').getImageData(0, 0, w, h).data;
+  const lost = (to) => {
+    const lh = Math.max(8, Math.round(to)), lw = Math.max(1, Math.round(w * lh / h));
+    const B = draw(draw(a, 0, 0, w, h, lw, lh), 0, 0, lw, lh, w, h).getContext('2d').getImageData(0, 0, w, h).data;
+    let d = 0;
+    for (let i = 0; i < A.length; i += 4) d += Math.abs(0.299 * (A[i] - B[i]) + 0.587 * (A[i + 1] - B[i + 1]) + 0.114 * (A[i + 2] - B[i + 2]));
+    return d / (w * h);
+  };
+  return lost(low) / Math.max(0.05, lost(low * low / h));
 }
 function cropToJpeg(src, crop, maxH, quality) {
   const s = Math.min(1, maxH / crop.h);

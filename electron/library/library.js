@@ -33,6 +33,7 @@ const MISSING_PURGE_MS = 90 * 24 * 60 * 60 * 1000;
 const MAX_INDEX_ATTEMPTS = 3;
 const SCHEMA = 3;
 
+const COVER_FIELDS = ['coverSource', 'coverWeb', 'coverBook', 'coverChoice', 'coverColor', 'coverGenerated'];
 class Library {
   /**
    * @param readShortcut (file) → absolute target path of a Windows shortcut or a symbolic link, or null (electron/main.js)
@@ -1030,6 +1031,24 @@ class Library {
     b.coverWeb = { image: cover.image || null, page: cover.page || null, site: cover.site || null, via: cover.via || null, at: Date.now() };
     if (cover.choice) b.coverChoice = cover.choice; else delete b.coverChoice;
     if (cover.color) b.coverColor = cover.color;
+    b.coverVersion = (b.coverVersion || 0) + 1;
+    this.db.save();
+    this.notifyBook(id);
+    return this.publicBook(b);
+  }
+  /** What restoreCover() needs to bring the present cover back: its file and the fields that say where it is from. */
+  coverSnapshot(id, jpeg) {
+    const b = this.books[id], fields = {};
+    for (const k of COVER_FIELDS) fields[k] = b[k];
+    return { jpeg, fields };
+  }
+  restoreCover(id, { jpeg, fields }) {
+    const b = this.books[id];
+    if (!b) return null;
+    // the book's own cover was set aside by applyWebCover(): it goes back to its place
+    if (fields.coverSource !== 'web') { try { fs.rmSync(this.coverBackupPath(id), { force: true }); } catch {} }
+    try { fs.writeFileSync(this.coverPath(id), jpeg); } catch (e) { console.error('[library] cover restore failed', e.message); return null; }
+    for (const k of COVER_FIELDS) if (fields[k] === undefined) delete b[k]; else b[k] = fields[k];
     b.coverVersion = (b.coverVersion || 0) + 1;
     this.db.save();
     this.notifyBook(id);

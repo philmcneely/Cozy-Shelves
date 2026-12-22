@@ -1,5 +1,6 @@
 // Book info card: shown by the 3D world when the player looks at a book. mount(container, ctx, { id })
 import { addPicture } from '../core/poster-store.js';
+import { sharpenInHand } from './poster-sharp.js';
 import { h, clear, formatDate, formatDuration } from '../core/dom.js';
 import { tr } from '../core/i18n.js';
 import { coverSrc } from '../core/cover-art.js';
@@ -74,9 +75,10 @@ export async function mount(container, ctx, params = {}) {
           : h('button.btn', { onclick: () => { bus.emit('book:borrow', { id: book.id }); if (!ctx.state?.basket?.includes(book.id)) return; book.borrowed = true; ctx.toast?.(T('In den Korb gelegt', 'Added to the basket')); render(); } }, '🧺 ' + T('In den Korb', 'Add to basket')),
         ctx.state?.library?.departments?.length ? h('button.btn.ghost', { onclick: () => { if (!ctx.state.entered) bus.emit('world:enter'); bus.emit('world:goto-book', { id: book.id }); } }, '⌖ ' + T('Im Regal zeigen', 'Show on the shelf')) : null,
         coverUrl && ctx.posters ? h('button.btn.ghost', { onclick: async () => {
-          try { const r = await fetch(coverUrl); if (!ctx.posters().take(await addPicture(await r.blob(), { title: book.title, bookId: book.id }))) return; ctx.close(); }
+          try { const r = await fetch(coverUrl); const rec = await addPicture(await r.blob(), { title: book.title, bookId: book.id }); if (!ctx.posters().take(rec)) return; sharpenInHand(ctx, rec); ctx.close(); }
           catch (e) { console.warn('[bookinfo] poster', e?.message || e); }
         } }, '🖼 ' + T('Cover an die Wand', 'Cover on the wall')) : null,
+        ctx.posters ? h('button.btn.ghost', { onclick: () => ctx.openPanel('posters', { tab: 'search', kind: 'book', q: book.title || '' }) }, '🔎 ' + T('Poster suchen', 'Find a poster')) : null,
         h('button.btn.ghost', { onclick: () => { deptOpen = !deptOpen; render(); } }, '🏷 ' + T('Abteilung ändern', 'Change department')),
         book.calibreId && has('calibre') ? h('button.btn.ghost', { onclick: async () => { const ok = await api.invoke('calibre:show', book.id).catch(() => false); if (!ok) ctx.toast?.(T('calibre ließ sich nicht öffnen.', 'calibre could not be opened.')); } }, '📗 ' + T('In calibre zeigen', 'Show in calibre')) : null,
         // read or not: the case "Gelesen" (ui/shelves.js)

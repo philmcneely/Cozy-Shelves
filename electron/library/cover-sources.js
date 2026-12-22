@@ -29,6 +29,8 @@ const HOSTS = {
   'i.gr-assets.com': { conc: 3, gap: 100 },
   'images-na.ssl-images-amazon.com': { conc: 3, gap: 100 },
   'm.media-amazon.com': { conc: 3, gap: 100 },
+  // the suggestions of IMDb's search box: the posters of films and series (poster-search.js)
+  'v3.sg.media-imdb.com': { conc: 1, gap: 400 },
   // the image search engines (image-engines.js): their searches with a small budget, their image caches freely
   'www.bing.com': { conc: 1, gap: 4000, window: [8, 60e3] },
   'bing.net': { conc: 4, gap: 50 },

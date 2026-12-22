@@ -305,6 +305,7 @@
 .rd-bi-cover-tools { display: flex; flex-direction: column; align-items: stretch; gap: 4px; margin-top: 10px; }
 .rd-bi-cover-tools .btn { white-space: normal; line-height: 1.25; font-size: 13px; min-height: 30px; padding: 3px 10px; }
 .rd-bi-cover-src { font-size: 12px; color: var(--text-3); text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rd-bi-sharp { white-space: normal; }
 .rd-bi-cover-src .linkish { color: var(--accent-ink); }
 .rd-bi-pick { border-top: 1px solid var(--line); padding: 14px 26px 18px; }
 .rd-bi-pick-head { display: flex; align-items: center; gap: 8px; font-size: 15px; }

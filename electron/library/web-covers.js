@@ -29,6 +29,7 @@ const BM = require('./book-match');
 const { Net, makeSources, amazonCover } = require('./cover-sources');
 const { CoverBatch } = require('./cover-batch');
 const IE = require('./image-engines');
+const { PosterSearch, COVER_FULL, FULL_H } = require('./poster-search');
 
 const COVER_CHECK = M.COVER_CHECK;
 const DDG_PAUSE = 180e3;                       // between two automatic searches
@@ -213,6 +214,10 @@ class WebCovers {
     this.timer = null; this.timerDue = 0; this.busy = false; this.again = false; this.stopped = false;
     this.current = null;
     this.stats = { searches: 0, found: 0, misses: 0, checks: 0, refused: 0, fast: 0, fastFound: 0, meta: 0, ddgRequests: 0, webFound: 0, engines: {} };
+    // posters by title and the same picture in a higher quality (poster-search.js), on the same hosts and budgets
+    this.posters = new PosterSearch({ net: this.net, decode: (job) => this.decodeLimited(job), log, network: () => this.network, engines: {
+      search: (query) => this.queryImages(query), image: (c) => this.originalImage(c) } });
+    this.sharper = new Map();                   // book id → the cover before "In höherer Qualität suchen", for the way back
     this.batch = new CoverBatch(this, { emit: (s) => emit('covers:batch', s) });
   }
 
@@ -752,8 +757,7 @@ class WebCovers {
    * engines (a test), `manual`: the reader asked (DuckDuckGo then after a minute).
    * Returns { query, cands, groups, pick, answered, asked, blocked }.
    */
-  async webSearch(b, { max = 2, manual = false, only = null } = {}) {
-    const query = M.coverQuery(b);
+  async webSearch(b, { max = 2, manual = false, only = null, query = M.coverQuery(b) } = {}) {
     const order = (only || this.engines()).map((e) => ({ e, k: ((this.stats.engines[e] || 0) + 1) / IE.ENGINE_RATE[e] })).sort((x, y) => x.k - y.k);
     let cands = [], answered = false, blocked = false, asked = 0, pick = null;
     const heard = new Set();          // the indexes that answered (Bing's pictures also come through DuckDuckGo)
@@ -771,6 +775,23 @@ class WebCovers {
     }
     const groups = pick ? pick.groups : M.scoreClusters(M.clusterCandidates(cands), query);
     return { query, cands, groups, pick, answered, asked, blocked };
+  }
+  /** An image search the reader asked for (poster-search.js): { answered, cands } or { answered: false, state, wait }. */
+  async queryImages(query) {
+    if (!this.engines().length) return { answered: false, state: 'off' };
+    const wait = this.imageWait(true);
+    if (wait > 0) return { answered: false, state: 'wait', wait };
+    const res = await this.webSearch(null, { manual: true, max: 1, query });
+    return res.answered ? { answered: true, cands: res.cands } : { answered: false, state: res.blocked ? 'busy' : 'offline', wait: this.imageWait(true) };
+  }
+  /** The original of a found picture: through DuckDuckGo's proxy (when the reader allows it), else Bing's copy in the size of the original. */
+  async originalImage(c) {
+    const engine = c.engine || 'duckduckgo', ddg = this.engines().includes('duckduckgo');
+    const tries = [];
+    if (ddg && c.image) tries.push(() => this.engineImage('duckduckgo', c.image, COVER_PX));
+    if (engine === 'bing') tries.push(() => this.engineImage('bing', c.thumbnail, Math.min(FULL_H, c.height || COVER_PX)));
+    for (const t of tries) { try { const r = await t(); if (r?.ok && r.buffer.length >= 2000 && !/^text\//i.test(r.contentType || '')) return r.buffer; } catch { /* the other way */ } }
+    return null;
   }
   /** One engine's search with its results analysed (the thumbnails from the engine's own cache). { ok, cands, blocked } */
   async searchEngine(name, query) {
@@ -1058,6 +1079,34 @@ class WebCovers {
     this.store.save();
     return { ok: !!book, book };
   }
+  /**
+   * "In höherer Qualität suchen": the same picture as the cover, larger, becomes the cover (up to COVER_FULL pixels tall).
+   * { ok, book, from: { width, height }, to: { width, height }, site } or { ok: false, state, wait, from } (poster-search.js).
+   */
+  async sharperCover(id) {
+    const b = this.library.books[id];
+    if (!b) return { ok: false, state: 'none' };
+    let bytes;
+    try { bytes = fs.readFileSync(this.library.coverPath(id)); } catch { return { ok: false, state: 'undecodable' }; }
+    const version = b.coverVersion;
+    const r = await this.posters.better({ bytes, title: M.mainTitle(M.cleanTitle(b.title || '')), author: b.author || '', isbn: b.isbn || null, kind: 'book', lang: String(b.language || 'de').slice(0, 2), jpeg: COVER_FULL });
+    if (!r.ok) return r;
+    // another cover came in the meantime
+    if (!this.library.books[id] || b.coverVersion !== version) return { ok: false, state: 'none' };
+    const before = this.library.coverSnapshot(id, bytes);
+    const site = SOURCE_SITE[r.source] || r.site || '';
+    const book = this.library.applyWebCover(id, this.coverOf(r.look, { image: r.url, page: r.page, site, via: r.source === 'web' ? 'web' : r.source, choice: 'web' }));
+    if (!book) return { ok: false, state: 'none', from: r.from };
+    this.sharper.set(id, before);
+    this.store.save();
+    return { ok: true, book, from: r.from, to: { width: r.look.jpegWidth, height: r.look.jpegHeight }, site };
+  }
+  /** The cover as it was before sharperCover(). */
+  undoSharper(id) {
+    const s = this.sharper.get(id); this.sharper.delete(id);
+    const book = s ? this.library.restoreCover(id, s) : null;
+    return { ok: !!book, book };
+  }
   /** A picture of the reader's own (a file): it becomes the cover for good. */
   async chooseFile(id, file) {
     if (!this.library.books[id]) return { ok: false, error: 'unknown book' };
@@ -1170,6 +1219,12 @@ function register({ ipcMain, app, settings, library, broadcast, dialog, getMainW
   ipcMain.handle('covers:status', () => covers.status());
   ipcMain.handle('covers:candidates', (e, id, opts) => covers.candidates(id, opts || {}));
   ipcMain.handle('covers:choose', (e, id, key) => covers.choose(id, key));
+  ipcMain.handle('covers:sharper', (e, id) => covers.sharperCover(id));
+  ipcMain.handle('covers:undoSharper', (e, id) => covers.undoSharper(id));
+  // posters: by a title, one of them in full, the same picture larger (without what only the main process needs)
+  ipcMain.handle('posters:search', (e, o) => covers.posters.search(o || {}));
+  ipcMain.handle('posters:get', (e, key) => covers.posters.get(key));
+  ipcMain.handle('posters:better', async (e, o) => { const { look, ...r } = await covers.posters.better({ ...(o || {}), bytes: Buffer.from(o?.bytes || []), jpeg: 0 }); return r; });
   ipcMain.handle('covers:useBook', (e, id) => covers.useBookCover(id));
   ipcMain.handle('covers:useCard', (e, id) => covers.useTitleCard(id));
   ipcMain.handle('covers:prioritize', (e, id) => covers.prioritize(id));

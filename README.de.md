@@ -26,7 +26,11 @@ Alles lässt sich mit Tastatur und Maus oder mit einem Controller bedienen.
 * **Grafikstil**: Unter *Einstellungen → Allgemein* wählst du zwischen Klassisch, Cartoon und Realistisch. Die Qualität
   „Automatisch“ misst, was der Rechner schafft, und gezeichnet wird nur, was zu sehen ist.
 * **Wände gestalten** (`N`): Eigene Bilder und Buchcover an die Wände kleben, größer, kleiner, gedreht und überlappend,
-  mit freier Wahl, was oben liegt.
+  mit freier Wahl, was oben liegt. „Poster suchen“ zeigt die Plakate zu einem Film oder Buch, während du den Titel tippst.
+* **Bilder in höherer Qualität**: Ein unscharfes Cover oder Poster ersetzt „In höherer Qualität suchen“ durch dasselbe
+  Bild in größer, mit „Rückgängig“.
+* **Installer für Windows**: Eine einzelne `.exe` installiert Cozy Shelves ohne Administratorrechte. Die ZIP zum
+  Entpacken gibt es weiterhin.
 * **Stöbern** (`U`): Ein Buch ohne Tippen finden, über Eigenschaften und Anfangsbuchstaben.
 * **Große Bibliotheken und calibre**: Büchereien mit 10.000 Büchern, mehr Angaben aus calibre. DjVu-Bücher öffnen sich.
 * **Selbst gehostet**: ein kleiner Server mit einem Gedächtnis für alle Geräte, siehe [unten](#selbst-gehostet).
@@ -249,7 +253,9 @@ Alles lässt sich mit Tastatur und Maus oder mit einem Controller bedienen.
 
 ## Schnellstart
 
-**Windows**: `CozyShelves-…-win64-portable.zip` entpacken (z. B. nach `C:\Programme\CozyShelves` oder auf den
+**Windows**: `CozyShelves-…-win64-setup.exe` starten. Der Installer braucht keine Administratorrechte und legt einen
+Eintrag im Startmenü an; beim Deinstallieren bleiben deine Daten erhalten. Ohne Installation:
+`CozyShelves-…-win64-portable.zip` entpacken (z. B. nach `C:\Programme\CozyShelves` oder auf den
 Desktop) und `CozyShelves.exe` starten.
 
 **Linux mit Debian, Ubuntu oder Mint**: `sudo apt install ./cozy-shelves_…_amd64.deb` im Ordner der Datei. Danach steht
@@ -673,6 +679,11 @@ Hörbuch läuft. Mehr dazu unter *Mediathek*.
   DuckDuckGo, die Websites dahinter sehen deine Adresse nicht. Gesendet werden nur Titel, Autor, ISBN oder ASIN, und
   nur für Bücher (PDF ab 24 Seiten, EPUB, MOBI, AZW3, FB2, CBZ), nie für Notizen oder Dokumente. Bücher ohne Treffer
   kommen nach einer Woche wieder dran, danach in wachsenden Abständen.
+* **In höherer Qualität suchen** (Buchinfo unter dem Cover, Karte eines Posters an der Wand) sucht dasselbe Bild größer,
+  zuerst in den Katalogen, dann in der Bildersuche. Übernommen wird es nur, wenn es wirklich dasselbe Bild ist, mehr
+  Pixel hat und mehr Einzelheiten zeigt; ein nur hochgerechnetes Bild fällt durch.
+* **Poster suchen** (`N`, Buchinfo, Filme der Mediathek) fragt IMDb nach Filmen und Serien und Apple Books, Goodreads und
+  Open Library nach Büchern. Verschickt wird nur der Titel. Im Browser und auf Android findet die Suche nur Buchcover.
 * **Alle Cover jetzt laden** (*Einstellungen → Bücherordner*) fragt sechs Bücher zugleich, mit Fortschritt, Pause,
   Fortsetzen und Abbrechen. Nach einem Neustart geht der Lauf weiter. 850 Bücher brauchen etwa zehn Minuten, wenn die
   Kataloge die meisten kennen. Bücher, die nur die Bildersuche findet, kommen mit etwa zehn in der Minute dazu.
@@ -1247,7 +1258,7 @@ ursprüngliche Plan: `docs/strands/android-plan.md`.
 npm install            # holt Electron, three.js, Bibliotheken
 npm run build          # kopiert Vendor-Dateien (inkl. vendor-src/foliate-js), bündelt den Renderer (esbuild)
 npx electron .         # startet die App (COZYSHELVES_BOOKS=<Ordner>[|structured|auto][;…] für Testordner)
-npm run dist:win       # portable Windows-Version nach dist/
+npm run dist:win       # Windows-Pakete nach dist/: portable Zip und, mit NSIS (makensis), der Installer
 npm run dist:linux     # Linux-Pakete nach dist/: .deb und portables .tar.gz (baut auch unter Windows)
 npm run dist:mac       # unsignierte macOS-Pakete nach dist/ (Zip für arm64 und x64; unter Windows mit Recht für symbolische Links)
 npm run build:web      # die Browser-Version als statische Seite nach dist/web/ (siehe oben)

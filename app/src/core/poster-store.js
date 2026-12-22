@@ -1,7 +1,7 @@
 // The pictures for the walls: the reader's own ones and covers taken from the library, kept in the app's own database
 // (IndexedDB, desktop and browser alike), so that a poster stays when the file or the book it came from is gone.
-// A picture is stored once, at most 1600 px long: { id, blob, w, h, alpha, title, bookId, at }.
-const MAX_SIDE = 1600;
+// A picture is stored once, at most 2600 px long: { id, blob, w, h, alpha, title, bookId, kind ('film' | 'book'), at }.
+const MAX_SIDE = 2600;
 let opened = null;
 const open = () => (opened ||= new Promise((resolve, reject) => {
   const q = indexedDB.open('lesesaal-posters', 1);
@@ -60,7 +60,7 @@ async function decode(blob) {
 }
 
 /** A picture file (or a cover) into the store; throws when it is no picture. The same picture twice is one entry. */
-export async function addPicture(blob, { title = '', bookId = null } = {}) {
+export async function addPicture(blob, { title = '', bookId = null, kind = '' } = {}) {
   const id = 'p' + await hash(blob);
   const had = await picture(id).catch(() => null);
   if (had) { const again = { ...had, at: Date.now() }; await run('readwrite', (s) => s.put(again)); if (remote) send(again); return again; }
@@ -73,7 +73,7 @@ export async function addPicture(blob, { title = '', bookId = null } = {}) {
   let alpha = false;
   if (!/jpe?g/.test(blob.type)) { const d = g.getImageData(0, 0, w, h).data; for (let i = 3; i < d.length; i += 4 * 7) if (d[i] < 200) { alpha = true; break; } }
   const small = await new Promise((r) => c.toBlob(r, alpha ? 'image/png' : 'image/jpeg', 0.9));
-  const rec = { id, blob: small, w, h, alpha, title: String(title).slice(0, 200), bookId, at: Date.now() };
+  const rec = { id, blob: small, w, h, alpha, title: String(title).slice(0, 200), bookId, ...(kind ? { kind } : {}), at: Date.now() };
   await run('readwrite', (s) => s.put(rec));
   if (remote) send(rec);
   return rec;

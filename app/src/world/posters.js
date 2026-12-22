@@ -12,7 +12,8 @@ import { picture, drawPicture } from '../core/poster-store.js';
 
 const OFF = 0.007, SHEET = 0.0015;        // metres off the plaster (the wall finish lies at 4 mm), and per sheet below
 const REACH = 7, CARRY = 16;              // how far a hung one is aimed at, how far one in the hand reaches
-const PX_PER_M = 620, PX_MIN = 256, PX_MAX = 1400;
+// how fine a picture is drawn on its sheet; a phone keeps to less
+const PX_PER_M = 1000, PX_MIN = 256, PX_MAX = 1800, PHONE = 0.62;
 const geo = new THREE.PlaneGeometry(1, 1);
 const UP = new THREE.Vector3(0, 1, 0), basis = new THREE.Matrix4(), spin = new THREE.Quaternion(), Z = new THREE.Vector3(0, 0, 1);
 const newId = () => 'w' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -77,7 +78,7 @@ export class Posters {
   }
   /** The picture on the sheet, as fine as its size on the wall asks for (again only when it grew by half or shrank to a third). */
   async #paint(m, p, rec) {
-    const px = Math.min(PX_MAX, Math.max(PX_MIN, p.w * PX_PER_M)), want = p.img + '|' + (p.edge || '');
+    const k = this.world.mobile ? PHONE : 1, px = Math.min(PX_MAX * k, Math.max(PX_MIN, p.w * PX_PER_M * k)), want = p.img + '|' + (p.edge || '');
     if (m.userData.want === want && px < m.userData.px * 1.5 && px > m.userData.px / 3) return;
     m.userData.want = want; m.userData.px = px;
     const job = m.userData.job = {};
@@ -107,6 +108,12 @@ export class Posters {
   commit(list) { this.apply(list); this.onChange?.(this.list); }
   update(id, patch) {
     this.commit(this.list.map((p) => { if (p.id !== id) return p; const q = { ...p, ...patch }; return this.settle(q); }));
+  }
+  /** The same picture from another file (a sharper copy): on every sheet that shows it, and on the one in the hand. */
+  swap(img, rec) {
+    const ratio = rec.h / rec.w, c = this.carry;
+    if (c?.poster.img === img) { Object.assign(c.poster, { img: rec.id, ratio }); this.#paint(this.ghost, c.poster, rec); }
+    if (this.list.some((p) => p.img === img)) this.commit(this.list.map((p) => (p.img === img ? this.settle({ ...p, img: rec.id, ratio }) : p)));
   }
   /** A poster made larger or turned stays on its wall. */
   settle(p) { const w = this.walls.get(p.wall); return w ? fitTo(p, w.spec) : p; }

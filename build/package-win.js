@@ -1,4 +1,5 @@
-// Builds the portable Windows package: dist/CozyShelves-win64/ + dist/CozyShelves-<version>-win64-portable.zip
+// Builds the Windows packages: dist/CozyShelves-win64/, dist/CozyShelves-<version>-win64-portable.zip and, with NSIS
+// installed, dist/CozyShelves-<version>-win64-setup.exe (build/installer-win.js)
 // Runs on Linux without wine: @electron/packager (asar off) + resedit for the icon/version info.
 'use strict';
 const fs = require('fs');
@@ -67,4 +68,5 @@ const { root, dist, pkg, COPYRIGHT, SOURCE_NOTE, makeStage, electronVersion } = 
   }
   const size = fs.statSync(path.join(dist, zipName)).size;
   console.log('ZIP:', path.join(dist, zipName), (size / 1e6).toFixed(1), 'MB');
+  require('./installer-win').buildInstaller(finalDir);
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -44,6 +44,8 @@ keyboard and mouse or with a game controller.
 - A "recently read" shelf, a return desk, reading statistics and a reading diary on the computers.
 - Browse (`U`) finds a book without typing, by its properties and first letters, also among 10,000 books.
 - Your own pictures and book covers on the walls (`N`): any size and angle, overlapping, in the order you choose.
+  "Find posters" shows the posters of a film, a series or a book while you type its title, and a click hangs one.
+- "Search in higher quality" replaces a blurry cover or poster by the same picture in a larger size, with a way back.
 - Three art styles (classic, cartoon, realistic) and a quality that adapts to the computer.
 - Formats: PDF, EPUB, MOBI/AZW/AZW3, FB2, CBZ, DjVu, TXT, Markdown, HTML, DOCX, RTF. New files are noticed while the app
   runs; moved books keep their reading position.
@@ -131,8 +133,10 @@ keyboard and mouse or with a game controller.
 
 All packages are on the releases page.
 
-**Windows**: unpack `CozyShelves-<version>-win64-portable.zip` anywhere (for example into `C:\Programme\CozyShelves`
-or onto the desktop) and start `CozyShelves.exe`. Nothing is installed. If Windows SmartScreen warns about an unknown
+**Windows**: run `CozyShelves-<version>-win64-setup.exe`. It installs Cozy Shelves for you alone, without administrator
+rights, with an entry in the start menu; uninstalling keeps your library data. Or without installing: unpack
+`CozyShelves-<version>-win64-portable.zip` anywhere (for example into `C:\Programme\CozyShelves`
+or onto the desktop) and start `CozyShelves.exe`. If Windows SmartScreen warns about an unknown
 publisher: *More info → Run anyway* (the program is not signed).
 
 **Linux with Debian, Ubuntu or Mint**: `sudo apt install ./cozy-shelves_<version>_amd64.deb`. Cozy Shelves is then in the
@@ -319,7 +323,7 @@ Requirements: Windows 10 or 11 or Linux (development also works on macOS), Node.
 npm install            # Electron, three.js and the other libraries
 npm run build          # copies the vendor files (vendor-src/foliate-js, fonts, engines) and bundles the renderer (esbuild)
 npx electron .         # starts Cozy Shelves
-npm run dist:win       # the portable Windows package in dist/ (with LICENSE, notices and third-party license texts)
+npm run dist:win       # the Windows packages in dist/: a portable zip and, with NSIS (makensis), the installer (with LICENSE, notices and third-party license texts)
 npm run dist:linux     # the Linux packages in dist/: a .deb and a portable .tar.gz (builds on Windows too)
 npm run dist:mac       # the unsigned macOS packages in dist/ (arm64 and x64 zip; builds on Windows with permission to make symbolic links)
 npm run build:web      # the browser version as a static site in dist/web/ (see above)
@@ -445,6 +449,6 @@ Cozy Shelves is built on the work of many projects: [Electron](https://www.elect
 [SQLite](https://sqlite.org), [Mozilla Readability](https://github.com/mozilla/readability),
 [hls.js](https://github.com/video-dev/hls.js), [MediathekView](https://mediathekview.de),
 [Natural Earth](https://www.naturalearthdata.com), [Wikidata](https://www.wikidata.org),
-[Wikipedia](https://www.wikipedia.org), [Open Library](https://openlibrary.org), [Open-Meteo](https://open-meteo.com),
+[Wikipedia](https://www.wikipedia.org), [Open Library](https://openlibrary.org), [IMDb](https://www.imdb.com) (posters), [Open-Meteo](https://open-meteo.com),
 [Twemoji](https://github.com/twitter/twemoji), [Fontsource](https://fontsource.org) with the fonts of their designers,
 and the free libraries of the online catalogue.

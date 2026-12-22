@@ -596,6 +596,13 @@ das Netz mit `build/chess-net/`.
 * `settings.graphics.style`: `classic`, `cartoon`, `realistic`; `graphics.quality` kennt zusätzlich `auto`.
 * `settings.posters`: Liste der Bilder an den Wänden (`core/poster-math.js`, `world/posters.js`, Panel `posters`), die Bilddaten
   liegen in `core/poster-store.js`. Panel `browse`: Stöbern (`ui/browse.js`).
+* Postersuche: `electron/library/poster-search.js` (Desktop über `web-covers.js`, Browser über `web/web-posters.js`), `ui/poster-sharp.js`.
+  `posters:search({ q, kind: 'film'|'book', lang, web, not })` → `{ ok, state, wait, items: [{ key, preview, title, year, width, height, source, site, page }] }`;
+  `posters:get(key)` → `{ ok, bytes, title, … }`; `posters:better({ bytes, title, author, isbn, kind, lang })` → `{ ok, bytes, width, height, from, source }`
+  oder `{ ok: false, state: 'best'|'none'|'offline'|'busy'|'wait'|'undecodable' }`; `covers:sharper(id)` / `covers:undoSharper(id)` ersetzen das Cover
+  des Buchs (bis 1800 px hoch) und stellen es zurück. Panel-Parameter: `posters { tab: 'own'|'search'|'covers'|'hung', q, kind, edit }`.
+  Einstellung `posterSharp`: Buchcover beim Aufhängen gleich in höherer Qualität suchen. Test: `test-posters.js`, live `build/scripts/posters-check.js`.
+* `build/installer-win.js` + `.nsi`: der Windows-Installer (NSIS) aus dem Programmordner; er löscht nur Dateien, die das Paket mitbrachte.
 * `ui/reader/more-fonts.json`: weitere Leseschriften, Schlüssel ist der Paketname; `sys-…` sind Schriften des Systems.
 * `ui/chess/pieces-3d.js`: `pieceGeometries({ coarse })`, ein Feld ist 1 breit, der Springer schaut nach −z; `coarse` ist der
   kleine Satz in der Halle. `wood-3d.js`: `woodMaterial()` berechnet die Maserung im Shader. Beim Ziehen zählt das Feld

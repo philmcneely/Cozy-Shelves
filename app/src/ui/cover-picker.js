@@ -6,6 +6,8 @@
 import { h } from '../core/dom.js';
 import { tr } from '../core/i18n.js';
 import { typoCoverUrl } from '../core/cover-art.js';
+import { hasCoverImage } from '../world/book-art.js';
+import { sharpNote, sharpDone } from './poster-sharp.js';
 
 const T = (de, en, vars) => tr({ de, en }, vars);
 /** The catalogues by name. */
@@ -23,6 +25,8 @@ export function createCoverPicker({ ctx, getBook, render }) {
   const { api } = ctx;
   // null (closed) or { state: 'search'|'list'|'error', items, own, web, busyKey, note, error }
   let pick = null;
+  // "In höherer Qualität suchen": { id, busy, note, undo }
+  let sharp = null;
 
   const applyResult = (res, msg) => {
     if (res?.book) Object.assign(getBook(), res.book);
@@ -31,8 +35,30 @@ export function createCoverPicker({ ctx, getBook, render }) {
     render();
   };
 
+  /** The same picture, larger, becomes the cover at once; "Rückgängig" brings the one before back. */
+  async function sharpen() {
+    const id = getBook().id;
+    if (sharp?.busy) return;
+    sharp = { id, busy: true, note: T('Suche dasselbe Bild in höherer Qualität …', 'Looking for the same picture in higher quality …') };
+    render();
+    let r = null;
+    try { r = await api.invoke('covers:sharper', id); } catch { /* below */ }
+    if (getBook().id !== id) { sharp = null; return; }
+    if (r?.ok) Object.assign(getBook(), r.book);
+    sharp = { id, busy: false, undo: !!r?.ok, note: r?.ok ? sharpDone(r) : sharpNote(r || { state: 'offline' }) };
+    render();
+  }
+  async function unsharpen() {
+    let r = null;
+    try { r = await api.invoke('covers:undoSharper', getBook().id); } catch { /* below */ }
+    sharp = null;
+    if (r?.ok) Object.assign(getBook(), r.book);
+    render();
+  }
+
   function tools() {
     const book = getBook();
+    if (sharp && sharp.id !== book.id && !sharp.busy) sharp = null;
     const web = book.coverSource === 'web' && book.coverWeb;
     let from = null;
     if (web && web.via === 'file') from = h('div.rd-bi-cover-src', T('Eigenes Bild', 'Your own picture'));
@@ -43,7 +69,10 @@ export function createCoverPicker({ ctx, getBook, render }) {
         web.page ? h('button.linkish', { type: 'button', title: web.page, onclick: () => ctx.openPanel?.('browser', { url: web.page }) }, name) : h('span', name));
     } else if (book.coverChoice === 'card') from = h('div.rd-bi-cover-src', T('Generiertes Titelbild', 'Generated title card'));
     return h('div.rd-bi-cover-tools', from,
-      h('button.btn.small.ghost', { type: 'button', 'aria-expanded': pick ? 'true' : 'false', onclick: () => (pick ? close() : open(false)) }, T('Anderes Cover', 'Choose another cover')));
+      h('button.btn.small.ghost', { type: 'button', 'aria-expanded': pick ? 'true' : 'false', onclick: () => (pick ? close() : open(false)) }, T('Anderes Cover', 'Choose another cover')),
+      hasCoverImage(book) ? h('button.btn.small.ghost', { type: 'button', disabled: !!sharp?.busy, onclick: sharpen }, T('In höherer Qualität suchen', 'Search in higher quality')) : null,
+      sharp?.note ? h('div.rd-bi-cover-src.rd-bi-sharp', { role: 'status' }, sharp.note) : null,
+      sharp?.undo ? h('button.btn.small.ghost', { type: 'button', onclick: unsharpen }, T('Rückgängig', 'Undo')) : null);
   }
   function close() { pick = null; render(); }
   async function open(refresh, web = false) {

@@ -224,6 +224,11 @@ export async function installWebApi() {
   try { wiki.register({ ipcMain, app: fakeApp }); } catch (e) { console.warn('[api-web] wiki', e); }
   try { dict.register({ ipcMain, app: fakeApp, settings: { get: (k) => settings.get(k) } }); } catch (e) { console.warn('[api-web] dict', e); }
   // the few other channels the panels call directly
+  // posters by title and the same picture in a higher quality, from the catalogues that answer a page
+  const posters = () => import('../web/web-posters.js').then((m) => m.webPosters());
+  handlers.set('posters:search', async (e, o) => (await posters()).search({ ...(o || {}), kind: 'book', web: false }));
+  handlers.set('posters:get', async (e, key) => (await posters()).get(key));
+  handlers.set('posters:better', async (e, o) => { const { look, ...r } = await (await posters()).better({ ...(o || {}), jpeg: 0 }); return r; });
   handlers.set('library:markRead', async (e, id, read) => { await lib.ready; return lib.markRead(id, read); });
   // the browser version: a folder's permission once more, or the folder picked again (a button in the menu)
   handlers.set('web:reopen', async (e, id) => { await lib.ready; return lib.reopen(id); });
