@@ -269,7 +269,8 @@ function buildHall(L) {
   place(L, 'windowbench', (benchIn + benchOut) / 2, benchZ, 0, { w: benchW, d: benchD, cushion: '#d4a45c', seed: 7 }, { seat: 'windowseat2', label: { de: 'Fensterbank (Ost)', en: 'Window seat (east)' }, group: 'hall' });
 
   // --- lectern & easel flank the passage on the south wall -----------------------------------------
-  place(L, 'lectern', -3.1, z0 + 0.75, 0, {}, { interact: 'wiki', label: { de: 'Lexikon (Wikipedia)', en: 'Encyclopedia (Wikipedia)' }, group: 'entrance', standAt: [-3.1, z0 + 2.0, 0] });
+  // (the lectern and the e-reader stand in one line along the wall)
+  place(L, 'lectern', -3.1, z0 + WALL_GAP + 0.24, 0, {}, { interact: 'wiki', label: { de: 'Lexikon (Wikipedia)', en: 'Encyclopedia (Wikipedia)' }, group: 'entrance', standAt: [-3.1, z0 + 1.75, 0] });
   place(L, 'ereader', -5.25, z0 + WALL_GAP + 0.24, 0, {}, { interact: 'browser', label: { de: 'Lesegerät (Lesebrowser)', en: 'E-reader (reading browser)' }, group: 'entrance', standAt: [-5.25, z0 + 1.75, 0] });
   // close to the wall: at z0 + 1.0 only 62 cm were left between the easel and the chairs of the reading table
   place(L, 'easel', 3.3, z0 + 0.77, 0.1, {}, { interact: 'watercolor', label: { de: 'Staffelei (Aquarell)', en: 'Easel (watercolour)' }, group: 'entrance', standAt: [3.3, z0 + 2.0, 0] });

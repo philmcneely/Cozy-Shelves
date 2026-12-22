@@ -36,7 +36,7 @@ module.exports = async ({ page, shot, sleep }) => {
     ['hall-plant', -6.6, 3.2, Math.PI / 2 + 0.6, -0.15],
     ['hall-news', 5.5, 3.6, -Math.PI / 2 - 0.4, -0.05],
     ['hall-easel', 3.3, -3.4, 0.0, -0.18],
-    ['hall-lectern', -3.1, -3.4, 0.0, -0.18],
+    ['hall-lectern', -3.1, -3.75, 0.0, -0.18],
     ['hall-fire-close', -5.2, 0.0, Math.PI / 2, -0.06],
     ['hall-chess', 0, 2.2, Math.PI, -0.22],
     ['hall-computers', 5.6, -2.0, -Math.PI / 2, -0.12],

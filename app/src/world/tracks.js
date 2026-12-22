@@ -27,7 +27,7 @@ const POOLS = { player: [0, 512], animal: [512, 256], bird: [768, 256], old: [10
 const CAP = 1280;
 const OLD = 10;                           // added to the kind of an earlier walker's print (the shader: old and soft)
 /** How far a print reaches from its point (m; the shader looks no further than 0.3 m). */
-const REACH = { boot: 0.19, run: 0.25, land: 0.3, hoof: 0.06, paw: 0.08, bird: 0.06 };
+const REACH = { boot: 0.19, run: 0.2, land: 0.3, hoof: 0.06, paw: 0.08, bird: 0.06 };
 export const TRACK_LIFE = 480;           // wear seconds until a print is gone (8 minutes in dry weather)
 const FADE_FROM = 0.45;                   // share of the life from which it fades
 const SLOTS = 8;                          // prints a cell can list
@@ -117,8 +117,8 @@ vec2 trkPrint(float k, vec2 q, float s, float age, float ps) {
       d = trkBoot(q);
       D *= 0.85 + 0.25 * smoothstep(-0.12, 0.1, q.x);                       // the toes press deeper than the heel
     } else if (k < 1.5) {
-      // running: a longer print, the toes dug in, the heel barely down, snow kicked ahead of it
-      d = min(trkBoot(vec2(q.x * 0.87, q.y)), trkEll(q - vec2(0.2, 0.004), vec2(0.07, 0.034)) + 0.006);
+      // running: the same boot a little longer, for it slides on as the toes push off: these deep, the heel barely down
+      d = trkBoot(vec2((q.x - 0.006) * 0.9, q.y));
       D *= 0.55 + 0.75 * smoothstep(-0.1, 0.12, q.x);
     }
     if (k < 1.5) {
